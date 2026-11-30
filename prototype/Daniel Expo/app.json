@@ -8,9 +8,15 @@
     "userInterfaceStyle": "light",
     "backgroundColor": "#f1e9e2",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMotionUsageDescription": "SmileCheck SG uses motion to guide slow recording and support compatible 3D scans. Motion readings are not stored.",
+        "NSCameraUsageDescription": "SmileCheck SG uses the camera to capture your teeth for screening or a 3D build you choose."
+      }
     },
     "android": {
+      "usesCleartextTraffic": true,
+      "package": "sg.smilecheck.app",
       "adaptiveIcon": {
         "backgroundColor": "#121110",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -35,8 +41,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "SmileCheck SG uses your photos and videos for this screening only.",
-          "cameraPermission": "SmileCheck SG uses the camera to photograph your teeth for this screening only.",
+          "photosPermission": "SmileCheck SG uses photos and videos you select for screening or a 3D build you choose.",
+          "cameraPermission": "SmileCheck SG uses the camera to capture your teeth for screening or a 3D build you choose.",
           "microphonePermission": false
         }
       ],
@@ -45,7 +51,8 @@
         {
           "locationWhenInUsePermission": "SmileCheck SG uses your location to sort nearby clinics. It is never stored."
         }
-      ]
+      ],
+      "expo-video"
     ]
   }
 }

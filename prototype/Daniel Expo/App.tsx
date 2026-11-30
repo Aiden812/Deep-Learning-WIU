@@ -16,6 +16,9 @@ import { FAVICON } from "./src/art";
 import { ActSection, type Filter, type Place } from "./src/components/ActSection";
 import { Footer, Header, Hero, type ClassifierChoice, type SectionId, type ServerStatus } from "./src/components/Chrome";
 import { ScreenSection, type ResultMode } from "./src/components/ScreenSection";
+import ReconSection from "./src/components/ReconSection";
+import GuidedCapture from "./src/components/GuidedCapture";
+import type { VideoMedia } from "./src/recon";
 import { UnderstandSection } from "./src/components/UnderstandSection";
 import { NarrowProvider, isWeb, useLayout } from "./src/components/ui";
 import { AREAS, DEFAULT_LOCATION, type ConditionKey } from "./src/data";
@@ -51,6 +54,7 @@ function SmileCheck() {
     return p === "on" || p === "off" ? p : null;
   });
   const [fairText, setFairText] = useState(DEFAULT_FAIR);
+  const [reconMeta, setReconMeta] = useState<any>(null);   // server ran with RECON=1 -> 3D check offered
 
   useEffect(() => {
     let live = true;
@@ -58,6 +62,7 @@ function SmileCheck() {
     checkHealth(apiBase).then((ok) => live && setStatus(ok ? "ok" : "down"));
     // Footer copy from the checkpoint's own test report.
     fetchMeta(apiBase).then((m) => {
+      if (live) setReconMeta(m.recon || null);
       const imgs = m.metrics?.images;
       if (live && m.task === "binary" && imgs) {
         const n = (Object.values(imgs) as number[]).reduce((a, b) => a + b, 0);
@@ -66,6 +71,25 @@ function SmileCheck() {
     }).catch(() => { /* server not running: keep the default copy */ });
     return () => { live = false; };
   }, [apiBase]);
+
+  // Re-fetch meta when the server (re)connects — e.g. a VPN tunnel that came up
+  // only after app start, which otherwise leaves the 3D card hidden.
+  useEffect(() => {
+    if (status !== "ok") return;
+    let live = true;
+    fetchMeta(apiBase)
+      .then((m) => {
+        if (!live) return;
+        setReconMeta(m.recon || null);
+        const imgs = m.metrics?.images;
+        if (m.task === "binary" && imgs) {
+          const n = (Object.values(imgs) as number[]).reduce((a, b) => a + b, 0);
+          setFairText(`The model learned from ${n.toLocaleString("en-SG")} photos from public datasets, not Singapore patients, so it can be wrong, especially in poor light. It can't see gum disease. We never suggest medicine.`);
+        }
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [status, apiBase]);
 
   /* ---------------- Web page setup ---------------- */
   useEffect(() => {
@@ -80,11 +104,17 @@ function SmileCheck() {
   /* ---------------- Consent + media ---------------- */
   const [consent, setConsent] = useState(false);
   const [nudged, setNudged] = useState(false);
+  const [guidedOpen, setGuidedOpen] = useState(false);
+  const [guidedVideo, setGuidedVideo] = useState<VideoMedia | null>(null);
+  useEffect(() => () => {
+    if (isWeb && guidedVideo?.uri.startsWith('blob:')) URL.revokeObjectURL(guidedVideo.uri);
+  }, [guidedVideo]);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const nextId = useRef(1);
   const list = useMemo(() => labelled(media), [media]);
 
   const addItems = useCallback(async (items: Omit<MediaItem, "id" | "thumb">[]) => {
+    if (items.some(item => item.kind === 'video')) setGuidedVideo(null);
     const withThumbs = await Promise.all(items.map(async (m) => ({
       ...m, id: nextId.current++, thumb: m.kind === "image" ? m.uri : await videoThumbnail(m.uri),
     })));
@@ -136,6 +166,11 @@ function SmileCheck() {
     if (!r.canceled) addItems(fromAssets(r.assets));
   };
 
+  const onGuidedCapture = () => {
+    if (!consent) return flashConsent();
+    if (!busy) setGuidedOpen(true);
+  };
+
   // Web: paste anywhere (screenshots, copied photos, copied files) and drop onto the page.
   const [dragOver, setDragOver] = useState(false);
   const consentLive = useRef(consent);
@@ -176,6 +211,12 @@ function SmileCheck() {
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const resultRef = useRef<HostInstance>(null);
+  const reconRef = useRef<HostInstance>(null);
+  useEffect(() => {
+    if (!guidedVideo) return;
+    const timer = setTimeout(() => scrollToRef(reconRef, 0.12), 120);
+    return () => clearTimeout(timer);
+  }, [guidedVideo]);
 
   const showLoading = (uri: string | null, withProgress: boolean) => {
     setView({ mode: "loading", uri, withProgress, done: 0, total: null });
@@ -224,6 +265,7 @@ function SmileCheck() {
 
   const onReset = () => {
     clearMedia();
+    setGuidedVideo(null);
     setResult(null);
     setView({ mode: "empty" });
     scrollToSection("screen");
@@ -319,10 +361,19 @@ function SmileCheck() {
   const gutter = layout.narrow ? 16 : Math.min(40, Math.max(16, layout.width * 0.03));
   const sectionGap = layout.narrow ? 64 : Math.min(120, Math.max(64, layout.width * 0.09));
 
+  /* 3D check (recon3d): offered when the server runs with RECON=1, this result is a real
+     flagged screening, and the submission contained a video. The job runs on the computer. */
+  const reconVideo = useMemo(() => {
+    if (!reconMeta || !result || result.demo || result.key === "normal") return null;
+    const v = list.find((m) => m.kind === "video");
+    return v ? { uri: v.uri, name: v.name, mime: v.mime, file: v.file } : null;
+  }, [reconMeta, result, list]);
+
   return (
     <NarrowProvider value={layout.narrow}>
       <View style={styles.root} onLayout={(e) => setViewportH(e.nativeEvent.layout.height)}>
         <StatusBar style="dark" />
+        {guidedOpen && <GuidedCapture onCancel={() => setGuidedOpen(false)} onComplete={(video) => { setGuidedVideo(video); setGuidedOpen(false); scrollToSection('screen'); }} />}
         <Header layout={layout} hasResult={!!result} active={activeSection} onNav={scrollToSection} onHeight={setHeaderH} />
         <ScrollView
           ref={scrollRef}
@@ -346,6 +397,7 @@ function SmileCheck() {
                   dragOver={dragOver}
                   onUpload={onUpload}
                   onCamera={onCamera}
+                  onGuidedCapture={reconMeta ? onGuidedCapture : undefined}
                   onRemove={removeMedia}
                   busy={busy}
                   onAnalyse={onAnalyse}
@@ -356,6 +408,7 @@ function SmileCheck() {
                   resultRef={resultRef}
                   consentRef={consentRef}
                 />
+                {(guidedVideo || reconVideo) && <View ref={reconRef}><ReconSection apiBase={apiBase} video={(guidedVideo || reconVideo)!} /></View>}
               </View>
 
               {/* The explainer and clinic sections (and their nav links) only exist once there is a result. */}

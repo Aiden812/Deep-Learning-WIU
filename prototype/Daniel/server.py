@@ -328,7 +328,7 @@ def health():
 
 @app.get("/api/meta")
 def meta():
-    return demo.meta() | {"classifier_enabled": CLASSIFIER_DEFAULT}
+    return demo.meta() | {"classifier_enabled": CLASSIFIER_DEFAULT, "recon": RECON_META or False}
 
 
 @app.post("/api/predict")
@@ -367,6 +367,22 @@ async def predict(files: list[UploadFile] = File(...), classifier: str | None = 
     return StreamingResponse(_stream(uploads, use_classifier), media_type="application/x-ndjson")
 
 
+# ------------------------------------------------------------- 3D reconstruction (opt-in)
+# recon3d turns a flagged video into a 3D gaussian splat of the mouth and lifts the 2D
+# YOLO boxes into boxes inside that model. Purely additive: it needs RECON=1 in the
+# environment, and nothing here may ever take the 2D screening above down with it.
+RECON_META = None
+try:
+    sys.path.insert(0, str(HERE.parents[1]))  # repo root, for the recon3d package
+    from recon3d import config as recon_config
+
+    if recon_config.enabled():
+        from recon3d import service as recon_service
+        RECON_META = recon_service.attach(app)
+except Exception as recon_err:  # noqa: BLE001 - missing venv/torch must not kill the server
+    print(f"recon3d: unavailable ({type(recon_err).__name__}: {recon_err})")
+
+
 @app.get("/")
 def index():
     return FileResponse(HERE / "index.html")
@@ -391,5 +407,8 @@ if __name__ == "__main__":
     print("detector: " + (f"on ({demo.DETECTOR.run}, conf>={demo.DETECTOR.conf:.2f})" if demo.DETECTOR
                           else f"off ({demo.DETECTOR_ERROR or 'DEMO_DETECTOR=0'})"))
     print(f"videos: every frame, up to {VIDEO_MAX_FRAMES} per video")
+    if RECON_META:
+        print(f"recon3d: on ({RECON_META['trainer']} trainer, "
+              f"{RECON_META['max_views']} views max, LiDAR zip accepted)")
     print(f"SmileCheck SG: http://127.0.0.1:{port}")
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

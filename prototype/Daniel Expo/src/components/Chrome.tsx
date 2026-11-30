@@ -123,7 +123,7 @@ export function Footer({ layout, fairText, apiBase, status, onServer, classifier
   const pad = layout.narrow ? 16 : Math.min(40, Math.max(16, layout.width * 0.03));
   const cols = layout.narrow ? 1 : 3;
   const blocks = [
-    { icon: "shield-check" as const, title: "Your data (PDPA)", text: "Photos and videos are checked by a screening server on this computer and kept only for that check. Videos are briefly saved to a temporary file to read their frames, then deleted. Nothing is uploaded, sold or used for training." },
+    { icon: "shield-check" as const, title: "Your data (PDPA)", text: "Screening uploads are temporary and deleted after checking. Optional 3D builds are different: the connected server keeps the capture and model until its job cleanup removes them. Guided recordings stay on your device until you choose Build. They are not used to train the screening model." },
     { icon: "scale" as const, title: "Fair and honest", text: fairText },
     { icon: "book-marked" as const, title: "Sources", text: "MOH Dental Fee Benchmarks 2025 · CHAS dental subsidies (1 Oct 2025) · CPF MediSave · HPB & NDCS oral health guides · Kaggle Oral Image Dataset" },
   ];

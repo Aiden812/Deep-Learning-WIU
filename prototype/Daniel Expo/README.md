@@ -9,6 +9,19 @@ Screening works the same way as in the web prototype. `server.py` imports `proto
 
 ## Run it
 
+### One command
+
+```powershell
+cd "prototype\Daniel Expo"
+.\run.ps1            # web (default): installs what's missing, builds, serves, opens http://127.0.0.1:8713
+.\run.ps1 dev        # dev: server + `npx expo start --web` with hot reload (http://localhost:8081)
+.\run.ps1 phone      # phone: server + `npx expo start`, scan the QR in Expo Go
+```
+
+Switches: `-Rebuild` (force a fresh web build), `-Setup` (force reinstalling dependencies), `-NoBrowser`. If script execution is blocked, run `powershell -ExecutionPolicy Bypass -File run.ps1`.
+
+### From scratch
+
 You need Node.js 20 or later, and the Python requirements from the web prototype:
 
 ```bash
@@ -42,6 +55,39 @@ The app finds the screening server by itself. It takes the computer's address fr
 
 To bake a server address into a build, set `EXPO_PUBLIC_API_URL` (for example `EXPO_PUBLIC_API_URL=http://192.168.1.5:8713`) before running `npx expo start` or `npx expo export`.
 
+## Guided scan recording (Android + web)
+
+Enable reconstruction on the server before starting it:
+
+```powershell
+$env:RECON = "1"
+.\run.cmd web -Rebuild   # website
+# or: .\run.cmd phone   # native Android / Expo Go
+```
+
+Stop an older server first; the launcher reuses an already answering server. Then:
+
+1. Open the app, go to **Screen your teeth**, enable consent, and select **Record a guided scan**. This is available before screening; no flagged 2D result is required.
+2. Enable the rear camera. Keep the teeth sharp and the mouth still. Move the phone slowly along a short arc, rather than only rotating it in place. A helper can operate the rear camera if you cannot see the screen yourself.
+3. Record **8–45 seconds**. Follow front, left, right, upper and lower instructions. Hold for two seconds, then manually **Mark** each angle. Nothing is marked automatically. A motion warning means slow down; it does not mean the app has tracked a 3D camera pose.
+4. Finish, review the clip, then **Use recording**. The camera is released on review. Missing angles are called out, but you can continue or record again.
+5. Choose **Build preview** or **Build detailed model**. Only this explicit build action uploads the guided recording to the connected server. The recording is not automatically sent through 2D screening.
+
+**Android browser camera requires HTTPS.** Your computer's `http://localhost` can use its own camera, but `http://192.168…:8713` on a phone cannot. Use a trusted HTTPS deployment/proxy for the website, the native Android app, or ordinary video upload. Do not bypass browser security. `/recon-demo` remains the standalone uploader; guided recording lives in the main Expo app at `/`.
+
+**What the guidance measures:** web checks central-image brightness, edge detail and frame-to-frame changes; these are heuristics, not reliable teeth detection or physical speed measurements. Native Android uses the motion sensor for rotation warnings; without a usable reading, the hold is explicitly manual. Neither implementation creates a live depth map or verifies which tooth surfaces are reconstructed. The five angles are a **manual checklist, not measured 3D coverage**. Marking all angles does not guarantee usable depth. Ordinary RGB video still needs sharp, overlapping views, translation/parallax, a still subject and stable light.
+
+The recorder captures no audio. Closing/retaking asks before discarding a take. Leaving the page/app stops recording; interrupted or sub-8-second takes require review or retaking. Browser object URLs are released when replaced or the app unmounts. Native temporary recordings remain subject to the OS cache lifecycle; server-side 3D captures/results use the reconstruction job-retention policy, **not** screening's immediate-delete policy. New native camera/sensor/video dependencies require restarting Expo and rebuilding a custom development client if you use one.
+
+Validation:
+
+```bash
+npm run typecheck
+node --test tests/capture_guidance.test.mjs
+```
+
+An optional Playwright smoke check, `tests/guided_capture_browser.mjs`, runs against a served web export (`GUIDED_TEST_URL`). It injects a synthetic canvas video stream and deterministic recorder callbacks, never accesses a real camera, mocks reconstruction requests and verifies manual marking, quality warnings, review/cleanup, responsive controls, permission denial, HTTPS guidance, and that only Build uploads. Set `GUIDED_REAL_ENCODER=1` to exercise the browser's actual MediaRecorder encoder instead of the deterministic callback model. Install Playwright separately or provide `PLAYWRIGHT_MODULE`; `CHROMIUM_PATH` can select an installed test browser. Native camera/gyro behaviour still needs testing on an Android device.
+
 ## Network access
 
 `prototype/Daniel/server.py` only listens on 127.0.0.1. This app's `server.py` listens on all network interfaces (`0.0.0.0`), so that phones can reach it. That means anyone on the same network can also send it photos to screen.
@@ -69,6 +115,7 @@ Every setting from the web prototype also works here: `PROTO_CLASSIFIER`, `PROTO
 | --- | --- |
 | `server.py` | Serves `dist/` and `prototype/Daniel/server.py`'s API on the LAN |
 | `run.bat` | Installs packages and builds the web app if needed, then starts `server.py` (Windows) |
+| `run.ps1` | One command for all modes: `.\run.ps1 [web&#124;dev&#124;phone]`, sets up, builds, serves and opens the page (Windows) |
 | `App.tsx` | App state and flows: consent, media, analyse, samples, location, scrolling, web paste and drop |
 | `src/screening.ts` | `predict()` and `fromModel()`: the client side of a screening, ported from `js/app.js` |
 | `src/api.ts` | Finding the server, and reading `/api/predict`'s NDJSON stream through `XMLHttpRequest`, because React Native's `fetch` can't stream |

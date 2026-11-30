@@ -1,0 +1,138 @@
+<!doctype html>
+<!-- Standalone sanity page for the vendored GLTFLoader / mesh-mode rendering
+     recipe (same lights + double-sided MeshStandardMaterial + percentile-free
+     bbox fit as viewer.js mesh mode). Opens WITHOUT the recon server:
+     tries fetch('./test/box.glb') first (works when served, e.g.
+     http://127.0.0.1:8719/recon-static/meshtest.html) and falls back to the
+     inlined base64 of the same bytes so a plain file:// open still renders.
+     Regenerate the fixture + its base64 with:
+       recon3d\.venv\Scripts\python.exe recon3d\viewer\test\glb_sanity.py --b64 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>meshtest — vendored GLTFLoader</title>
+<style>
+  body { margin: 0; background: #0b0e12; overflow: hidden;
+         font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #dfe6ee; }
+  canvas { position: fixed; inset: 0; }
+  #msg { position: fixed; top: 10px; left: 10px; max-width: 70ch;
+         background: rgba(15,20,27,.82); border: 1px solid #263140; border-radius: 10px;
+         padding: 8px 12px; white-space: pre-wrap; }
+  #msg.ok { border-color: #3f7f5f; } #msg.bad { border-color: #a05050; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="msg">loading ./test/box.glb …</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
+
+const BOX_GLB_B64 = 'Z2xURgIAAADMAwAAVAMAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAiLCJnZW5lcmF0b3IiOiJnbGJfc2FuaXR5LnB5IChoYW5kLXdyaXR0ZW4pIn0sInNjZW5lIjowLCJzY2VuZXMiOlt7Im5vZGVzIjpbMF0sIm5hbWUiOiJzYW5pdHkifV0sIm5vZGVzIjpbeyJtZXNoIjowLCJuYW1lIjoicXVhZCJ9XSwibWVzaGVzIjpbeyJuYW1lIjoicXVhZCIsInByaW1pdGl2ZXMiOlt7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjAsIlRFWENPT1JEXzAiOjF9LCJpbmRpY2VzIjoyLCJtYXRlcmlhbCI6MH1dfV0sIm1hdGVyaWFscyI6W3sibmFtZSI6InNhbml0eSIsImRvdWJsZVNpZGVkIjp0cnVlLCJwYnJNZXRhbGxpY1JvdWdobmVzcyI6eyJiYXNlQ29sb3JGYWN0b3IiOlswLjgyLDAuNTUsMC4zMiwxLjBdLCJtZXRhbGxpY0ZhY3RvciI6MC4wLCJyb3VnaG5lc3NGYWN0b3IiOjAuODV9fV0sImFjY2Vzc29ycyI6W3siYnVmZmVyVmlldyI6MCwiY29tcG9uZW50VHlwZSI6NTEyNiwiY291bnQiOjQsInR5cGUiOiJWRUMzIiwibWluIjpbLTAuNSwtMC41LDAuMF0sIm1heCI6WzAuNSwwLjUsMC4wXX0seyJidWZmZXJWaWV3IjoxLCJjb21wb25lbnRUeXBlIjo1MTI2LCJjb3VudCI6NCwidHlwZSI6IlZFQzIifSx7ImJ1ZmZlclZpZXciOjIsImNvbXBvbmVudFR5cGUiOjUxMjMsImNvdW50Ijo2LCJ0eXBlIjoiU0NBTEFSIn1dLCJidWZmZXJWaWV3cyI6W3siYnVmZmVyIjowLCJieXRlT2Zmc2V0IjowLCJieXRlTGVuZ3RoIjo0OH0seyJidWZmZXIiOjAsImJ5dGVPZmZzZXQiOjQ4LCJieXRlTGVuZ3RoIjozMn0seyJidWZmZXIiOjAsImJ5dGVPZmZzZXQiOjgwLCJieXRlTGVuZ3RoIjoxMn1dLCJidWZmZXJzIjpbeyJieXRlTGVuZ3RoIjo5Mn1dfSBcAAAAQklOAAAAAL8AAAC/AAAAAAAAAD8AAAC/AAAAAAAAAL8AAAA/AAAAAAAAAD8AAAA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAgD8AAIA/AAABAAIAAgABAAMA';
+
+const msg = document.getElementById('msg');
+const say = (txt, cls) => { msg.textContent = txt; msg.className = cls || ''; };
+
+async function getGlbBytes() {
+  const u = new URLSearchParams(location.search).get('u');
+  if (u) {
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + u);
+    return [(await r.arrayBuffer()), 'fetch ' + u];
+  }
+  try {
+    const r = await fetch('./test/box.glb');
+    if (r.ok) return [(await r.arrayBuffer()), 'fetch ./test/box.glb'];
+  } catch (e) { /* file:// — fall through to the inlined copy */ }
+  const b = atob(BOX_GLB_B64);
+  const u8 = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i);
+  return [u8.buffer, 'inlined base64 fallback (file:// mode)'];
+}
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e12);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.001, 100);
+// the mesh-mode lighting recipe from viewer.js: hemisphere fill + a
+// directional light parented to the camera so it always lights what you see
+scene.add(camera);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x33414f, 1.1);
+const dir = new THREE.DirectionalLight(0xffffff, 1.8);
+dir.position.set(0.4, 0.8, -0.7);
+camera.add(dir); camera.add(dir.target);
+scene.add(hemi);
+
+const [ab, how] = await getGlbBytes();
+let gltf;
+try {
+  gltf = await new Promise((res, rej) => new GLTFLoader().parse(ab, '', res, rej));
+} catch (e) {
+  say('GLTFLoader.parse FAILED:\n' + (e && e.message || e), 'bad');
+  throw e;
+}
+const group = gltf.scene;
+group.updateMatrixWorld(true);
+let nMesh = 0, nVert = 0, hasUV = true;
+group.traverse((o) => {
+  if (!o.isMesh) return;
+  nMesh++;
+  nVert += o.geometry.getAttribute('position').count;
+  if (!o.geometry.getAttribute('uv')) hasUV = false;
+  o.material.side = THREE.DoubleSide;      // same forced override as viewer.js
+  if (!o.geometry.getAttribute('normal')) o.geometry.computeVertexNormals();
+});
+scene.add(group);
+
+// bbox fit (world matrices applied), pull the camera back like the viewer does
+const bb = new THREE.Box3().setFromObject(group);
+const center = bb.getCenter(new THREE.Vector3());
+const radius = Math.max(0.05, bb.getSize(new THREE.Vector3()).length() / 2);
+
+const orbit = { theta: 0.5, phi: 1.15, dist: radius * 2.6, autorot: true };
+function applyCam() {
+  const s = Math.sin(orbit.phi);
+  camera.position.set(center.x + orbit.dist * s * Math.sin(orbit.theta),
+                      center.y + orbit.dist * Math.cos(orbit.phi),
+                      center.z + orbit.dist * s * Math.cos(orbit.theta));
+  camera.lookAt(center);
+}
+let drag = null;
+addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; orbit.autorot = false; });
+addEventListener('pointermove', (e) => { if (!drag) return;
+  orbit.theta -= (e.clientX - drag.x) * 0.0075;
+  orbit.phi = Math.min(Math.PI - 0.05, Math.max(0.05, orbit.phi - (e.clientY - drag.y) * 0.006));
+  drag = { x: e.clientX, y: e.clientY }; });
+addEventListener('pointerup', () => (drag = null));
+addEventListener('wheel', (e) => { orbit.dist = Math.min(radius * 20, Math.max(radius * 0.5, orbit.dist * Math.exp(e.deltaY * 0.0012))); }, { passive: true });
+
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+dispatchEvent(new Event('resize'));
+applyCam();
+
+say(`OK — parsed via ${how}\n` +
+    `meshes: ${nMesh}, verts: ${nVert}, uv: ${hasUV}, ` +
+    `bbox: (${bb.min.toArray().map((v) => v.toFixed(2)).join(', ')}) → ` +
+    `(${bb.max.toArray().map((v) => v.toFixed(2)).join(', ')})\n` +
+    'a two-triangle quad (tan, double-sided, lit) should be visible — drag to orbit, wheel to zoom.',
+    'ok');
+
+let last = performance.now();
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), dt = (now - last) / 1000; last = now;
+  if (orbit.autorot) orbit.theta += dt * 0.5;
+  applyCam();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

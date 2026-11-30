@@ -56,6 +56,13 @@ app.add_api_route("/api/health", proto.health, methods=["GET"])
 app.add_api_route("/api/meta", proto.meta, methods=["GET"])
 app.add_api_route("/api/predict", proto.predict, methods=["POST"])
 
+# 3D reconstruction (RECON=1 in the environment): the same recon3d endpoints the screening
+# server exposes, mounted on this app too. proto.meta already reports it under "recon".
+RECON_META = getattr(proto, "RECON_META", None)
+if RECON_META:
+    from recon3d import service as recon_service
+    recon_service.attach(app)
+
 if (DIST / "index.html").exists():
     app.mount("/", StaticFiles(directory=DIST, html=True), name="web")
 else:
@@ -98,6 +105,8 @@ if __name__ == "__main__":
                           else f"off ({demo.DETECTOR_ERROR or 'DEMO_DETECTOR=0'})"))
     print("web app: " + ("dist/ (exported build)" if (DIST / "index.html").exists()
                          else "not built (run `npx expo export -p web` in prototype/Daniel Expo)"))
+    if RECON_META:
+        print(f"recon3d: on ({RECON_META['trainer']} trainer, LiDAR zip accepted)")
     print(f"SmileCheck SG: http://127.0.0.1:{port}")
     ip = lan_ip() if host == "0.0.0.0" else None
     if ip:

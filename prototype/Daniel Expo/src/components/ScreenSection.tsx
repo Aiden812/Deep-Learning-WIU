@@ -25,6 +25,7 @@ type Props = {
   dragOver: boolean;
   onUpload: () => void;
   onCamera: () => void;
+  onGuidedCapture?: () => void;
   onRemove: (id: number) => void;
   busy: boolean;
   onAnalyse: () => void;
@@ -66,7 +67,7 @@ function UploadCard(p: Props) {
         onPress={() => p.onConsent(!p.consent)} style={s.consent}>
         <Switch on={p.consent} nudged={p.nudged} />
         <T size={15} color={C.ink2} style={{ flex: 1 }}>
-          Use my photos and videos <T w={500} size={15}>for this screening only</T>. Deleted right after. PDPA
+          {p.onGuidedCapture ? <>Use my photos and videos <T w={500} size={15}>for screening or a 3D build I choose</T>. PDPA</> : <>Use my photos and videos <T w={500} size={15}>for this screening only</T>. Deleted right after. PDPA</>}
         </T>
       </Pressable>
 
@@ -78,6 +79,11 @@ function UploadCard(p: Props) {
           <Btn label="Camera" icon="camera" variant="soft" onPress={p.onCamera} />
         </View>
       </View>
+
+      {p.onGuidedCapture && <View style={{ gap: 6 }}>
+        <Btn label="Record a guided scan" icon="video" variant="soft" block disabled={p.busy} onPress={p.onGuidedCapture} />
+        <T size={14} color={C.ink2}>Slow-movement guidance and a five-angle checklist. Record first, then choose a 3D build.</T>
+      </View>}
 
       {p.media.length > 0 && (
         <View style={s.media} accessibilityLabel="Added photos and videos">

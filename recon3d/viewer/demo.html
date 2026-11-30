@@ -1,0 +1,385 @@
+<!doctype html>
+<!-- recon3d demo workflow: upload a video -> watch every pipeline stage with live
+     progress bars -> view the full 3D model (splats + mesh). Self-contained; talks to
+     /api/recon + /recon-assets on the same server. Served at /recon-demo. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mouth → 3D · recon demo</title>
+<style>
+  :root {
+    --bg: #0b0e12; --card: #12171f; --card2: #0e131a; --line: #1e2733;
+    --ink: #e8ecf1; --ink2: #9fb0c0; --ink3: #66788a;
+    --acc: #57c7ff; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 34px 18px 90px; }
+  h1 { font-size: 26px; margin: 0 0 4px; font-weight: 650; }
+  .sub { color: var(--ink2); margin: 0 0 26px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+          padding: 20px; margin-bottom: 18px; }
+  .hidden { display: none !important; }
+
+  /* upload */
+  #drop { border: 1.5px dashed #2a3a4d; border-radius: 12px; padding: 34px 18px;
+          text-align: center; color: var(--ink2); cursor: pointer; transition: border .15s, background .15s; }
+  #drop.hot { border-color: var(--acc); background: rgba(87,199,255,.06); }
+  select { font: inherit; color: var(--ink); background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  #drop b { color: var(--ink); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .btn { background: var(--acc); color: #04222f; border: 0; border-radius: 9px; font: inherit;
+         font-weight: 650; padding: 10px 18px; cursor: pointer; }
+  .btn[disabled] { opacity: .45; cursor: default; }
+  .btn.ghost { background: transparent; color: var(--acc); border: 1px solid #2a4a5f; }
+  .file { color: var(--ink); font-weight: 600; }
+  .hint { color: var(--ink3); font-size: 13px; }
+  video.prev { width: 100%; max-height: 260px; border-radius: 10px; margin-top: 12px;
+               background: #000; object-fit: contain; }
+
+  /* progress */
+  .overall { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+  .overall .pct { font-size: 24px; font-weight: 700; color: var(--acc); min-width: 74px; }
+  .overall .msg { color: var(--ink2); flex: 1; font-size: 13.5px; }
+  .overall .eta { color: var(--ink3); font-size: 13px; white-space: nowrap; }
+  .bar { height: 8px; background: #1a2330; border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 99px;
+             background: linear-gradient(90deg, #2f9edb, var(--acc)); transition: width .5s; }
+  .bar.indet > i { width: 35% !important; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+
+  .steps { margin-top: 18px; display: grid; gap: 2px; }
+  .step { display: grid; grid-template-columns: 26px 1fr 60px; gap: 12px; align-items: center;
+          padding: 9px 8px; border-radius: 10px; }
+  .step.active { background: var(--card2); }
+  .step .ic { width: 22px; height: 22px; border-radius: 99px; border: 2px solid #33465c;
+              display: grid; place-items: center; font-size: 12px; color: var(--ink3); }
+  .step.run .ic { border-color: var(--acc); border-right-color: transparent; animation: spin .8s linear infinite; }
+  .step.done .ic { border-color: var(--ok); background: var(--ok); color: #06210f; font-weight: 800; }
+  .step.skip .ic { border-style: dashed; }
+  .step.fail .ic { border-color: var(--bad); background: var(--bad); color: #2b0606; font-weight: 800; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .step .nm { font-weight: 600; }
+  .step.pending .nm, .step.skip .nm { color: var(--ink3); font-weight: 500; }
+  .step .ms { grid-column: 2 / 4; margin-top: -2px; }
+  .step .ms .t { color: var(--ink3); font-size: 12.5px; min-height: 16px; }
+  .step .ms .bar { margin-top: 6px; }
+  .step .pc { text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; font-size: 13.5px; }
+
+  /* result */
+  .vwrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #0b0e12; }
+  .vwrap iframe { display: block; width: 100%; height: 480px; border: 0; background: #0b0e12; }
+  .vbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 14px;
+          border-bottom: 1px solid var(--line); }
+  .seg { display: flex; border: 1px solid #2a3a4d; border-radius: 9px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--ink2); border: 0; font: inherit;
+                font-size: 13.5px; padding: 7px 14px; cursor: pointer; }
+  .seg button.on { background: #1c2836; color: var(--ink); font-weight: 600; }
+  .vbar a { color: var(--acc); font-size: 13.5px; text-decoration: none; margin-left: auto; }
+  .vbar a + a { margin-left: 14px; }
+  .err { color: var(--bad); }
+  .oknote { color: var(--ink2); font-size: 13.5px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Mouth → 3D</h1>
+  <p class="sub">Keep your mouth still and move the camera in a slow arc under steady light. Preview the captured points first, or choose a detailed reconstruction for a trained model.</p>
+
+  <!-- 1 · upload -->
+  <div class="card" id="cardUp">
+    <div id="drop">
+      <b>Drop a video here</b> or click to pick one<br>
+      <span class="hint">mp4 / mov / webm · filmed slowly around the mouth · &le; 300 MB</span>
+    </div>
+    <input type="file" id="file" accept="video/*" class="hidden">
+    <video id="prev" class="prev hidden" controls muted playsinline></video>
+    <div class="row">
+      <label>Reconstruction <select id="mode"><option value="preview">Point cloud preview</option><option value="detailed">Detailed model</option></select></label>
+      <button class="btn" id="go" disabled>Build scan</button>
+      <button class="btn ghost" id="sample">Use a sample clip</button>
+      <span class="hint" id="upinfo"></span>
+    </div>
+  </div>
+
+  <!-- 2 · pipeline -->
+  <div class="card hidden" id="cardRun">
+    <div class="overall">
+      <span class="pct" id="opct">0%</span>
+      <span class="msg" id="omsg">queued…</span>
+      <span class="eta" id="oeta"></span>
+    </div>
+    <div class="bar" id="obar"><i id="ofill"></i></div>
+    <div class="steps" id="steps"></div>
+    <div class="row">
+      <span class="err hidden" id="err"></span>
+      <button class="btn ghost hidden" id="reconnect">Reconnect to this build</button>
+      <button class="btn ghost hidden" id="retry">Try another video</button>
+    </div>
+  </div>
+
+  <!-- 3 · model -->
+  <div class="card hidden" id="cardView">
+    <div class="overall"><span class="pct" style="color:var(--ok)">✓</span>
+      <span class="msg" id="vnote">full model ready</span></div>
+    <div class="vwrap">
+      <div class="vbar">
+        <button class="btn ghost" id="bFull">Full screen</button>
+        <a id="aPly" href="#" download>download .ply</a>
+        <a id="aGlb" href="#" download class="hidden">download .glb</a>
+      </div>
+      <iframe id="vif" title="Interactive 3D scan" src="about:blank"></iframe>
+    </div>
+    <p class="oknote">Drag to orbit · pinch or scroll to zoom. A preview shows captured geometry, not a screening result.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const STEPS = [
+  { key: "upload",   name: "Upload the video" },
+  { key: "extract",  name: "Extract the sharpest frames" },
+  { key: "detect",   name: "Detect anomalies frame by frame" },
+  { key: "poses",    name: "Track the camera (structure from motion)" },
+  { key: "mask",     name: "Mask the mouth region" },
+  { key: "geometry", name: "Estimate dense scene geometry" },
+  { key: "train",    name: "Train the gaussian splat model" },
+  { key: "mesh",     name: "Convert to a 3D mesh model" },
+  { key: "lift",     name: "Place anomaly boxes in 3D" },
+  { key: "view",     name: "View the full model" },
+];
+
+let file = null, jobId = null, pollTimer = null, t0 = 0, uploading = false, polling = false, failures = 0;
+
+/* ---------- upload card ---------- */
+const drop = $("#drop");
+drop.onclick = () => $("#file").click();
+$("#file").onchange = (e) => pick(e.target.files[0]);
+["dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("hot"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("hot"); }));
+drop.addEventListener("drop", (e) => pick(e.dataTransfer.files[0]));
+
+function pick(f) {
+  if (!f || !/^video\//.test(f.type) && !/\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i.test(f.name)) {
+    $("#upinfo").textContent = "That file isn't a video we can decode."; return;
+  }
+  file = f;
+  $("#go").disabled = false;
+  $("#upinfo").textContent = `${f.name} · ${(f.size / 1e6).toFixed(1)} MB`;
+  const v = $("#prev"); if (v.src) URL.revokeObjectURL(v.src); v.src = URL.createObjectURL(f); v.classList.remove("hidden");
+}
+
+$("#sample").onclick = async () => {
+  $("#upinfo").textContent = "fetching sample…";
+  try {
+    const r = await fetch("/recon-demo/sample");
+    if (!r.ok) throw new Error("no sample stored on the server yet");
+    const b = await r.blob();
+    pick(new File([b], "sample.mp4", { type: "video/mp4" }));
+  } catch (e) { $("#upinfo").textContent = e.message; }
+};
+
+/* ---------- steps ---------- */
+function buildSteps(mode) {
+  const steps = mode === "preview" ? [STEPS[0], STEPS[1], STEPS[3], {key:"preview", name:"Prepare captured points"}, STEPS.at(-1)] : STEPS;
+  $("#steps").innerHTML = steps.map((s) => `
+    <div class="step pending" id="st_${s.key}">
+      <div class="ic"></div><div class="nm">${s.name}</div><div class="pc"></div>
+      <div class="ms"><div class="t"></div><div class="bar"><i></i></div></div>
+    </div>`).join("");
+}
+function setStep(key, state, pct, msg) {
+  const el = $("#st_" + key); if (!el) return;
+  el.className = "step " + state + (state === "running" ? " active" : "");
+  const ic = el.querySelector(".ic");
+  ic.textContent = state === "done" ? "✓" : state === "fail" ? "✕" : state === "skip" ? "–" : "";
+  el.querySelector(".t").textContent = msg || "";
+  const bar = el.querySelector(".bar"), fill = el.querySelector(".bar > i");
+  bar.classList.toggle("indet", state === "running" && pct == null);
+  if (pct != null) fill.style.width = Math.round(pct * 100) + "%";
+  el.querySelector(".pc").textContent =
+    state === "done" ? "" : state === "skip" ? "skipped" : pct != null ? Math.round(pct * 100) + "%" : "";
+}
+
+/* ---------- run ---------- */
+$("#go").onclick = () => file && start(file);
+
+async function start(f) {
+  if (uploading || jobId) return;
+  uploading = true;
+  const mode = $("#mode").value;
+  $("#cardUp").classList.add("hidden");
+  buildSteps(mode);
+  $("#cardRun").classList.remove("hidden");
+  $("#cardView").classList.add("hidden");
+  $("#err").classList.add("hidden");
+  $("#retry").classList.add("hidden");
+  $("#cardRun").scrollIntoView({ behavior: "smooth", block: "start" });
+  t0 = Date.now();
+  setStep("upload", "running", 0, "sending " + f.name);
+  setOverall(0, "uploading video…");
+
+  const fd = new FormData();
+  fd.append("files", f, f.name);
+  fd.append("mode", mode);
+  try {
+    jobId = await new Promise((res, rej) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/recon");
+      xhr.timeout = 180000;
+      xhr.ontimeout = () => rej(new Error("upload timed out; check your connection"));
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const p = e.loaded / e.total;
+          setStep("upload", "running", p, `${(e.loaded / 1e6).toFixed(1)} / ${(e.total / 1e6).toFixed(1)} MB`);
+          setOverall(p * 3, "uploading video…");
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const j = JSON.parse(xhr.responseText);
+          if (xhr.status < 200 || xhr.status >= 300) rej(new Error(j.detail || ("HTTP " + xhr.status)));
+          else if (typeof j.job_id !== "string" || !j.job_id) rej(new Error("missing build ID in server response"));
+          else res(j.job_id);
+        } catch { rej(new Error("the server did not answer")); }
+      };
+      xhr.onerror = () => rej(new Error("can't reach the recon server"));
+      xhr.send(fd);
+    });
+  } catch (e) {
+    setStep("upload", "fail", null, e.message);
+    return fail(e.message);
+  } finally { uploading = false; }
+  setStep("upload", "done", 1);
+  try { localStorage.setItem("recon-demo-job", jobId); } catch {}
+  failures = 0;
+  poll();
+}
+
+async function poll() {
+  if (polling || !jobId) return;
+  polling = true;
+  const id = jobId, controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const r = await fetch(`/api/recon/${encodeURIComponent(id)}/status`, {signal: controller.signal});
+    if (r.status === 404 || r.status === 410) return fail("This build is no longer available on the server.");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const s = await r.json();
+    if (id !== jobId) return;
+    failures = 0;
+    renderStages(s);
+    if (s.status === "done") {
+      setStep("view", "done", 1); setOverall(100, "done"); finish(s); return;
+    }
+    if (s.status === "failed") return fail(s.fallback_reason || s.error || "the pipeline stopped");
+    setOverall(s.overall || 0, s.status === "queued" ? "Waiting for the reconstruction worker…" : s.progress?.message || "Processing the scan…");
+    pollTimer = setTimeout(poll, 1500);
+  } catch {
+    if (id !== jobId) return;
+    if (++failures < 3) pollTimer = setTimeout(poll, 2000);
+    else {
+      $("#err").textContent = "Connection lost. Your build may still be running; reconnect before starting another.";
+      $("#err").classList.remove("hidden");
+      $("#reconnect").classList.remove("hidden");
+    }
+  } finally { clearTimeout(timer); polling = false; }
+}
+$("#reconnect").onclick = () => {
+  $("#reconnect").classList.add("hidden"); $("#err").classList.add("hidden"); failures = 0; poll();
+};
+
+function renderStages(s) {
+  for (const st of s.stages || []) {
+    const state = st.state === "failed" ? "fail" : st.state === "skipped" ? "skip" : st.state;
+    const pct = st.total ? Math.min(1, (st.done || 0) / st.total) : null;
+    setStep(st.key, state, st.state === "running" ? pct : st.state === "done" ? 1 : pct, st.message);
+  }
+}
+
+function setOverall(pct, msg, eta) {
+  $("#opct").textContent = Math.round(pct) + "%";
+  $("#omsg").textContent = msg;
+  $("#oeta").textContent = eta || `running ${fmtElapsed()}`;
+  $("#ofill").style.width = Math.min(100, pct) + "%";
+}
+function fmtElapsed() {
+  const s = Math.floor((Date.now() - t0) / 1000);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")} elapsed`;
+}
+function fail(why) {
+  clearTimeout(pollTimer); pollTimer = null;
+  const e = $("#err");
+  $("#retry").textContent = "Try another video";
+  e.textContent = "Failed: " + why + " — keep the subject still and use a slow camera arc with steady lighting.";
+  e.classList.remove("hidden");
+  $("#retry").classList.remove("hidden");
+  $("#oeta").textContent = fmtElapsed();
+}
+$("#retry").onclick = () => {
+  clearInterval(pollTimer); pollTimer = null; jobId = null;
+  $("#cardUp").classList.remove("hidden");
+  $("#cardRun").classList.add("hidden");
+  $("#cardView").classList.add("hidden");
+  try { localStorage.removeItem("recon-demo-job"); } catch {}
+  window.scrollTo({ top: 0, behavior: "smooth" });
+};
+
+/* ---------- result ---------- */
+function finish(s) {
+  const res = s.result || {};
+  const url = res.viewer_url || `/recon-assets/${jobId}/viewer`;
+  const nBox = (res.boxes && res.boxes.length) || res.n_boxes || 0;
+  const preview = res.representation === "point_cloud";
+  $("#vnote").textContent = preview ? `${(res.point_count || 0).toLocaleString()} reconstructed points · geometry preview only` : nBox
+    ? `${nBox} anomaly box${nBox > 1 ? "es" : ""} placed in 3D — full model ready`
+    : (res.note || "full model ready — no confident anomalies on this scan");
+  $("#vif").src = url;
+  $("#aPly").href = res.ply_url || `/recon-assets/${jobId}/out/model.ply`;
+  const glb = `/recon-assets/${jobId}/out/mesh.glb`;
+  $("#aGlb").classList.add("hidden");
+  if (!preview) fetch(glb, { method: "HEAD" }).then((r) => {
+    if (r.ok) { $("#aGlb").href = glb; $("#aGlb").classList.remove("hidden"); }
+  }).catch(() => {});
+  $("#retry").textContent = "Start another scan";
+  $("#retry").classList.remove("hidden");
+  $("#cardView").classList.remove("hidden");
+  $("#cardView").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#bFull").onclick = () => {
+  const w = $("#cardView");
+  (w.requestFullscreen ? w.requestFullscreen() : Promise.reject()).catch(
+    () => window.open($("#vif").src, "_blank"));
+};
+
+/* ---------- reopen the page mid-run or mid-result ---------- */
+(async () => {
+  let id = null;
+  try { id = localStorage.getItem("recon-demo-job"); } catch { return; }
+  if (!id) return;
+  try {
+    const r = await fetch(`/api/recon/${id}/status`);
+    if (!r.ok) return;
+    const s = await r.json();
+    if (uploading || jobId || !["queued", "running", "done"].includes(s.status)) return;
+    $("#cardUp").classList.add("hidden");
+    buildSteps(s.mode);
+    jobId = id; t0 = Date.now();
+    $("#cardRun").classList.remove("hidden");
+    renderStages(s);
+    if (s.status === "done") {
+      setStep("view", "done", 1);
+      setOverall(100, "done");
+      finish(s);
+    } else {
+      setOverall(s.overall || 0, "working on this computer…");
+      poll();
+    }
+  } catch { /* server down yet — drop zone stays */ }
+})();
+</script>
+</body>
+</html>
