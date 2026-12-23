@@ -9,14 +9,15 @@ SmileCheck SG (Expo) — one command to run everything.
 The mode is also accepted as -Mode <web|dev|phone>.
 
 Switches:
-  -Rebuild     force `npx expo export -p web` even when dist/ exists (web mode)
+  -Rebuild     force `npx expo export -p web` even when dist/ is up to date (web mode)
   -Setup       force reinstall of the Python and npm dependencies
   -NoBrowser   don't open the web page automatically (web mode)
 
 Installs what's missing on first run (npm install, and the Python requirements from
 models/classifier/demo/Daniel/Codex/requirements.txt if the screening imports fail).
 Honours PROTO_PORT; otherwise the screening server is expected on 127.0.0.1:8713.
-If a screening server is already answering, it is reused instead of started again.
+If this app's server is already answering, it is reused instead of started again. A server from
+before accounts were added is refused: stop it first.
 
 In web mode the server runs in this window: Ctrl+C stops it. In dev/phone mode the
 server runs in its own window and this script closes it when expo exits.
@@ -46,9 +47,27 @@ function Test-Server {
     catch { $false }
 }
 
+# True when the running server has accounts. An older one would leave the app unable to sign in.
+function Assert-CurrentServer {
+    $meta = $null
+    try { $meta = Invoke-RestMethod "$Url/api/meta" -TimeoutSec 5 } catch { }
+    if (-not $meta -or -not $meta.features) {
+        throw "An older SmileCheck server is running at $Url. Stop it (Ctrl+C in its window), then run this again."
+    }
+}
+
+# True when dist/ is missing or older than the app's source.
+function Test-StaleBuild {
+    $index = Join-Path $Here "dist\index.html"
+    if (-not (Test-Path $index)) { return $true }
+    $built = (Get-Item $index).LastWriteTime
+    $files = @(Get-ChildItem (Join-Path $Here "src") -Recurse -File) + @(Get-Item (Join-Path $Here "app.json"), (Join-Path $Here "package.json"))
+    [bool]($files | Where-Object { $_.LastWriteTime -gt $built } | Select-Object -First 1)
+}
+
 # --- dependencies (only when missing, or with -Setup) ------------------------------------
-if ($Setup -or -not (Test-Path (Join-Path $Here "node_modules"))) {
-    Write-Host "==> npm install (first run; dependencies are installed in prototype\Daniel Expo\node_modules)" -ForegroundColor Cyan
+if ($Setup -or -not (Test-Path (Join-Path $Here "node_modules\expo-router"))) {
+    Write-Host "==> npm install (dependencies are installed in prototype\Daniel Expo\node_modules)" -ForegroundColor Cyan
     Push-Location $Here
     npm install
     $rc = $LASTEXITCODE
@@ -66,7 +85,9 @@ if ($Setup -or $LASTEXITCODE -ne 0) {
 # --- per-mode ----------------------------------------------------------------------------
 switch ($Param) {
     "web" {
-        if ($Rebuild -or -not (Test-Path (Join-Path $Here "dist\index.html"))) {
+        $running = Test-Server
+        if ($running) { Assert-CurrentServer }
+        if ($Rebuild -or (Test-StaleBuild)) {
             Write-Host "==> building the web app (npx expo export -p web)" -ForegroundColor Cyan
             Push-Location $Here
             npx expo export -p web
@@ -74,7 +95,7 @@ switch ($Param) {
             Pop-Location
             if ($rc) { throw "npx expo export -p web failed" }
         }
-        if (Test-Server) {
+        if ($running) {
             Write-Host "==> screening server already running at $Url" -ForegroundColor DarkGray
             if (-not $NoBrowser) { Start-Process $Url }
         }
@@ -102,6 +123,7 @@ switch ($Param) {
     { $_ -in "dev", "phone" } {
         $svc = $null
         if (Test-Server) {
+            Assert-CurrentServer
             Write-Host "==> screening server already running at $Url" -ForegroundColor DarkGray
         }
         else {

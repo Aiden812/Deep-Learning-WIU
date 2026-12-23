@@ -1,18 +1,18 @@
-/* Talks to the screening server (prototype/Daniel Expo/server.py, which reuses the endpoints of
-   prototype/Daniel/server.py): POST /api/predict streams NDJSON, GET /api/meta describes the model. */
+/* Talks to the server (prototype/Daniel Expo/server.py): accounts, saved screenings, costs and
+   questions as JSON, and POST /api/predict, which streams its progress as NDJSON. */
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
 export const API_PORT = "8713";
 
-/* Where the screening server is, in order:
+/* Where the server is, in order:
    1. EXPO_PUBLIC_API_URL, if set when the app was bundled.
    2. Web: the exported build is only ever served by server.py, so it uses its own origin (whatever
       PROTO_PORT is). Under the Expo dev server (`npx expo start --web`, __DEV__), port 8713 on the
       same host.
    3. Expo Go: port 8713 on the computer running `npx expo start`. Its LAN address comes from the
       dev server's hostUri, so the phone reaches the model server on the same Wi-Fi.
-   The footer's "Screening server" field can change it at run time. */
+   The Server page can change it at run time. */
 export function defaultApiBase(): string {
   const env = process.env.EXPO_PUBLIC_API_URL;
   if (env) return env.replace(/\/+$/, "");
@@ -26,12 +26,13 @@ export function defaultApiBase(): string {
   return `http://${host || "127.0.0.1"}:${API_PORT}`;
 }
 
-/* Turns whatever the user typed ("192.168.1.5", "192.168.1.5:8713", "http://...") into a base URL. */
+/* Turns whatever the user typed ("192.168.1.5", "192.168.1.5:8713", "http://...") into a base URL.
+   https addresses keep their standard port. */
 export function normaliseBase(input: string): string {
   let s = input.trim().replace(/\/+$/, "");
   if (!s) return defaultApiBase();
   if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
-  if (!/:\d+$/.test(s.replace(/^https?:\/\//i, ""))) s = `${s}:${API_PORT}`;
+  if (/^http:/i.test(s) && !/:\d+$/.test(s.replace(/^http:\/\//i, ""))) s = `${s}:${API_PORT}`;
   return s;
 }
 
@@ -41,36 +42,83 @@ export function describeBase(base: string): string {
   return Platform.OS === "web" && typeof window !== "undefined" ? window.location.origin : "this server";
 }
 
-export async function fetchMeta(base: string): Promise<any> {
-  const r = await fetch(`${base}/api/meta`);
-  if (!r.ok) throw new Error(r.statusText);
-  return r.json();
+/* ---------------- The connection every call uses ---------------- */
+// Kept outside React because uploads and polling run outside components. The providers in
+// state/server.tsx and state/auth.tsx set these.
+let base = "";
+let token: string | null = null;
+let onExpired: () => void = () => {};
+export const setBase = (b: string) => { base = b; };
+export const setToken = (t: string | null) => { token = t; };
+export const setOnExpired = (f: () => void) => { onExpired = f; };
+export const authHeaders = (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
+export const serverUrl = (path: string) => `${base || (Platform.OS === "web" ? window.location.origin : "")}${path}`;
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.");
+const unreachable = () => new ApiError("Can't reach the server. Check your connection, then try again.", 0);
+
+function failed(status: number, body: any, sentToken: string | null): ApiError {
+  // Only a rejected session signs the user out, not a wrong password on the sign-in form, and not a
+  // late reply to a session that has already been replaced.
+  if (status === 401 && sentToken && sentToken === token) onExpired();
+  return new ApiError(typeof body?.detail === "string" ? body.detail : `The server couldn't do that (error ${status}).`, status);
 }
 
-export async function checkHealth(base: string, timeoutMs = 4000): Promise<boolean> {
+async function send(path: string, init: RequestInit = {}, timeoutMs = 30000): Promise<Response> {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const sent = token;
+  let r: Response;
   try {
-    const r = await fetch(`${base}/api/health`, { signal: ctrl.signal });
-    return r.ok;
+    r = await fetch(`${base}${path}`, { ...init, headers: { ...authHeaders(), ...init.headers }, signal: ctrl.signal });
   } catch {
-    return false;
+    throw unreachable();
   } finally {
-    clearTimeout(t);
+    clearTimeout(timer);
   }
+  if (!r.ok) throw failed(r.status, await r.json().catch(() => null), sent);
+  return r;
+}
+
+export async function api<T = any>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object | FormData): Promise<T> {
+  const form = typeof FormData !== "undefined" && body instanceof FormData;
+  const r = await send(path, {
+    method,
+    ...(form ? { body: body as FormData } : body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
+  });
+  try { return await r.json(); } catch { throw new ApiError("The server sent an answer we couldn't read.", r.status); }
+}
+
+/* A saved photo as a data: URL. Images can't carry the sign-in token on the web, so it is fetched. */
+export async function fetchPhoto(id: string, thumb: boolean): Promise<string> {
+  const blob = await (await send(`/api/history/${encodeURIComponent(id)}/photo${thumb ? "?thumb=1" : ""}`)).blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("The photo couldn't be read."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function checkHealth(timeoutMs = 4000): Promise<boolean> {
+  try { return (await send("/api/health", {}, timeoutMs)).ok; } catch { return false; }
 }
 
 /* /api/predict answers with NDJSON: a start line, one progress line per photo or frame, then the
    result. React Native's fetch can't read a body as a stream, so this uses XMLHttpRequest, whose
    responseText grows with each progress event on both native and web. */
 export function streamPredict(
-  base: string,
   form: FormData,
   onProgress?: (done: number, total: number | null) => void,
+  signal?: AbortSignal,
 ): Promise<any> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    let seen = 0, buf = "", result: any = null, failed: Error | null = null;
+    const sent = token;
+    let seen = 0, buf = "", result: any = null, error: Error | null = null;
 
     const pump = () => {
       if (xhr.status && xhr.status >= 400) return;
@@ -86,27 +134,34 @@ export function streamPredict(
         try { msg = JSON.parse(line); } catch { continue; }
         if (msg.type === "start" || msg.type === "progress") onProgress?.(msg.done || 0, msg.total ?? null);
         else if (msg.type === "result") result = msg;
-        else if (msg.type === "error") failed = new Error(msg.detail);
+        else if (msg.type === "error") error = new Error(msg.detail);
       }
     };
 
     xhr.open("POST", `${base}/api/predict`);
+    Object.entries(authHeaders()).forEach(([k, v]) => xhr.setRequestHeader(k, v));
     xhr.onprogress = pump;
     xhr.onreadystatechange = () => { if (xhr.readyState === 3) pump(); };
     xhr.onload = () => {
       if (xhr.status >= 400) {
-        let detail = xhr.statusText || `HTTP ${xhr.status}`;
-        try { detail = JSON.parse(xhr.responseText).detail || detail; } catch { /* not JSON */ }
-        return reject(new Error(detail));
+        let body: any = null;
+        try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+        return reject(failed(xhr.status, body, sent));
       }
       pump();
       if (buf.trim()) { buf += "\n"; pump(); }
-      if (failed) return reject(failed);
+      if (error) return reject(error);
       if (!result) return reject(new Error("The server closed the connection without a result."));
       resolve(result);
     };
-    xhr.onerror = () => reject(new Error(`Can't reach the screening server at ${base || "this page's server"}.`));
-    xhr.ontimeout = () => reject(new Error("The screening server took too long to answer."));
+    // The browser doesn't say why an upload failed, so see whether the server still answers.
+    xhr.onerror = () => {
+      checkHealth().then((ok) => reject(ok ? new Error("The upload was interrupted. Try again, or go back and add the photo again.") : unreachable()));
+    };
+    xhr.ontimeout = () => reject(new Error("The server took too long to answer."));
+    xhr.onabort = () => reject(new Error("Cancelled."));
+    if (signal?.aborted) return reject(new Error("Cancelled."));
+    signal?.addEventListener("abort", () => xhr.abort());
     xhr.send(form);
   });
 }

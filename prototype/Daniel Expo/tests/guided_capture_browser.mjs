@@ -9,6 +9,11 @@ let uploads = 0;
 await context.route('**/api/meta', route => route.fulfill({ json: { recon: { enabled: true }, task: 'test' } }));
 await context.route('**/api/health', route => route.fulfill({ json: { ok: true } }));
 await context.route('**/api/recon', route => { uploads++; return route.fulfill({ status: 500, json: { detail: 'Test: builds are disabled' } }); });
+// The recorder is behind sign-in: a stand-in session, with the account calls answered here.
+const user = { email: 'test@example.com', name: 'Test', prefs: {}, created_at: 0 };
+await context.route('**/api/me', route => route.fulfill({ json: user }));
+await context.route('**/api/history', route => route.fulfill({ json: { screenings: [] } }));
+await context.addInitScript(session => localStorage.setItem('smilecheck.session', session), JSON.stringify({ token: 'test', user }));
 // Synthetic pixels and captureStream are deliberately separate from all device APIs.
 await context.addInitScript(({ mockRecorder }) => {
   window.__cameraCalls = 0; window.__stopped = false; window.__frame = 'clear';
@@ -41,7 +46,7 @@ const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const button = name => page.getByRole('button', { name, exact: true });
 async function openRecorder() {
-  await page.goto(origin);
+  await page.goto(`${origin}/scan`);
   await page.getByRole('switch').click();
   await button('Record a guided scan').click();
   await page.getByRole('heading', { name: 'Guided recording', exact: true }).waitFor();

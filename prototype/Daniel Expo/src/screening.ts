@@ -23,7 +23,7 @@ export type Note = { icon: IconName; bold: string; text: string };
 export type DetBox = { class: string; display_name: string; conf: number; confident: boolean; box: [number, number, number, number] };
 export type DetView = { src: string; w: number; h: number; boxes: DetBox[] };
 export type Bar = { key: ConditionKey; value: number };
-export type Ring = { value: number; title?: string; text?: (what: string, s: string) => string };
+export type Ring = { value: number; title?: string; text?: string };
 
 export type Result = {
   key: ConditionKey;
@@ -40,7 +40,8 @@ export type Result = {
   notes?: Note[];
   probs?: Record<ConditionKey, number>;
 };
-export type Unclear = { unclear: true; media: Labelled; title?: string; why: string };
+/* `retry`: the server failed, not the photo, so the same photos can be sent again. */
+export type Unclear = { unclear: true; media: Labelled; title?: string; why: string; retry?: boolean };
 
 export const LOW_CONFIDENCE = 0.55;
 export const VIDEO_EXT = /\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i;
@@ -108,10 +109,10 @@ async function filePart(m: MediaItem): Promise<any> {
 // Drops photos that are clearly unusable here first (web only), then streams the rest to the
 // server, which runs every photo and every video frame through the pipeline and combines them.
 export async function predict(
-  base: string,
   list: Labelled[],
   classifier: string | null,
   onProgress?: (done: number, total: number | null) => void,
+  signal?: AbortSignal,
 ): Promise<Result | Unclear> {
   const send: Labelled[] = [], skipped: (Labelled & { why: string })[] = [];
   for (const m of list) {
@@ -131,13 +132,13 @@ export async function predict(
   if (classifier) form.append("classifier", classifier);
   let out: any;
   try {
-    out = await streamPredict(base, form, onProgress);
+    out = await streamPredict(form, onProgress, signal);
   } catch (err) {
-    console.error("Prediction failed:", err);
+    if (signal?.aborted) throw err; // the user cancelled: there is nothing to show
     const msg = err instanceof Error ? err.message : "";
     return {
-      unclear: true, media: send[0], title: "We couldn't check this",
-      why: `The screening service isn't responding. Please try again in a moment.${msg ? ` (${msg})` : ""}`,
+      unclear: true, retry: true, media: send[0], title: "We couldn't finish the check",
+      why: msg || "The server isn't responding. Please try again in a moment.",
     };
   }
   return fromModel(out, send, skipped);
@@ -179,6 +180,7 @@ async function fromModel(out: any, send: Labelled[], skipped: (Labelled & { why:
       : !nVid ? `your ${nImg} photos` : !nImg ? `your ${nVid} videos` : `your photos and video${nVid > 1 ? "s" : ""}`,
   };
 
+  const what = res.what!, s = res.plural ? "" : "s";
   const findings = (out.findings || []).filter((f: any) => DET_KEYS[f.class]);
   const top = findings[0];
   const shown = out.photos.find((p: any) => p.index === out.show_photo);
@@ -195,8 +197,8 @@ async function fromModel(out: any, send: Labelled[], skipped: (Labelled & { why:
       res.kicker = "Our screening says";
       res.ring = {
         value: 1 - p, title: "Looks healthy", text: detOnly
-          ? (what) => `Nothing in ${what} was outlined clearly enough to flag. A dentist must confirm.`
-          : (what, s) => `How likely ${what} show${s} none of the five conditions. A dentist must confirm.`,
+          ? `Nothing in ${what} was outlined clearly enough to flag. A dentist must confirm.`
+          : `How likely ${what} show${s} none of the five conditions. A dentist must confirm.`,
       };
       res.bars = [{ key: "normal", value: 1 - p }, { key: "check", value: p }];
       if (p >= 0.5) res.lowConf = "It's a close call. Try a brighter, closer shot, or ask a dentist at your next check-up.";
@@ -205,8 +207,8 @@ async function fromModel(out: any, send: Labelled[], skipped: (Labelled & { why:
       res.kicker = top?.confident ? "Looks most like" : top ? "Might be" : "Our screening says";
       res.ring = {
         value: p, title: "Needs a check", text: detOnly
-          ? (what) => `How strongly the clearest finding in ${what} was outlined.`
-          : (what, s) => `How likely ${what} show${s} something a dentist should look at.`,
+          ? `How strongly the clearest finding in ${what} was outlined.`
+          : `How likely ${what} show${s} something a dentist should look at.`,
       };
       if (out.detector_ran) {
         // Strongest outline per condition, pooled over the photos and frames.
@@ -264,6 +266,28 @@ function makeProbs(top: ConditionKey, topP: number, rand: () => number) {
 export function demoResult(key: ConditionKey): Result {
   const seedRand = mulberry(key.length * 977 + key.charCodeAt(0));
   return { key, probs: makeProbs(key, 0.72 + seedRand() * 0.18, seedRand), demo: true, photoUrl: null };
+}
+
+/* ---------------- Saving ---------------- */
+// What history keeps: the result without its picture, which is saved separately as one photo.
+// The detector's boxes are fractions of the picture, so they still line up on the smaller saved copy.
+export function toRecord(r: Result) {
+  const { photoUrl: _photo, view, demo: _demo, ...rest } = r;
+  return { ...rest, view: view ? { w: view.w, h: view.h, boxes: view.boxes } : null };
+}
+
+export function fromRecord(record: any, photo: string | null): Result {
+  const { view, ...rest } = record;
+  return { ...rest, photoUrl: photo, view: view && photo ? { ...view, src: photo } : null };
+}
+
+/* The picture to save: the one the result shows (with the detector's crop, so the boxes fit it). */
+export async function savedPhotoPart(r: Result): Promise<{ data?: string; file?: any }> {
+  const src = r.view?.src ?? r.photoUrl;
+  if (!src) return {};
+  if (src.startsWith("data:")) return { data: src };
+  if (Platform.OS !== "web") return { file: { uri: src, name: "photo.jpg", type: "image/jpeg" } };
+  return { file: await (await fetch(src)).blob() };
 }
 
 export const isCondition = (k: string | null | undefined): k is ConditionKey => !!k && k in CONDITIONS;

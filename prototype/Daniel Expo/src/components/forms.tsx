@@ -1,0 +1,172 @@
+/* Form fields, messages, loading and empty states, choices, and the confirm dialog. */
+import { useState, type ReactNode } from "react";
+import {
+  ActivityIndicator, Modal, Pressable, StyleSheet, TextInput, View, type TextInputProps,
+} from "react-native";
+import { errorText } from "../api";
+import { Icon, type IconName } from "../icons";
+import { C, FONT, R, SHADOW } from "../theme";
+import { Btn, Card, T } from "./ui";
+
+export function Field({ label, hint, secret, ...input }: TextInputProps & { label: string; hint?: string; secret?: boolean }) {
+  const [hidden, setHidden] = useState(true);
+  const [focus, setFocus] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <T w={500} size={15}>{label}</T>
+      <View style={[s.inputWrap, focus && { borderColor: C.ink }]}>
+        <TextInput
+          {...input}
+          accessibilityLabel={label}
+          secureTextEntry={secret && hidden}
+          autoCorrect={false}
+          placeholderTextColor={C.ink3}
+          onFocus={() => setFocus(true)}
+          onBlur={() => setFocus(false)}
+          style={s.input}
+        />
+        {secret && (
+          <Pressable accessibilityRole="button" accessibilityLabel={hidden ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`}
+            onPress={() => setHidden(!hidden)} hitSlop={8} style={s.eye}>
+            <Icon name={hidden ? "eye" : "eye-off"} size={20} color={C.ink2} />
+          </Pressable>
+        )}
+      </View>
+      {hint ? <T size={14} color={C.ink3}>{hint}</T> : null}
+    </View>
+  );
+}
+
+export function Message({ tone = "info", children, action }: { tone?: "info" | "error" | "good"; children: ReactNode; action?: ReactNode }) {
+  const icon: IconName = tone === "error" ? "triangle-alert" : tone === "good" ? "circle-check" : "info";
+  const color = tone === "error" ? C.u4 : tone === "good" ? C.u1 : C.ink2;
+  return (
+    <View style={[s.message, { borderColor: color }]} accessibilityRole={tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite">
+      <Icon name={icon} size={20} color={color} />
+      <View style={{ flex: 1, gap: 10 }}>
+        <T size={15}>{children}</T>
+        {action}
+      </View>
+    </View>
+  );
+}
+
+export function Loading({ label }: { label: string }) {
+  return (
+    <View style={s.center} accessibilityLiveRegion="polite">
+      <ActivityIndicator color={C.ink} />
+      <T color={C.ink2}>{label}</T>
+    </View>
+  );
+}
+
+export function Empty({ icon, title, text, action }: { icon: IconName; title: string; text: string; action?: ReactNode }) {
+  return (
+    <Card style={s.empty}>
+      <View style={s.emptyIcon}><Icon name={icon} size={28} /></View>
+      <T w={500} size={22} style={{ textAlign: "center" }}>{title}</T>
+      <T color={C.ink2} style={{ textAlign: "center", maxWidth: 420 }}>{text}</T>
+      {action && <View style={{ alignItems: "center" }}>{action}</View>}
+    </Card>
+  );
+}
+
+/* One of a few answers, as tappable rows of chips. */
+export function Choice<V extends string>({ label, hint, value, options, onChange }: {
+  label: string; hint?: string; value: V | undefined; options: readonly (readonly [V, string])[]; onChange: (v: V) => void;
+}) {
+  return (
+    <View style={{ gap: 10 }} accessibilityRole="radiogroup" accessibilityLabel={label}>
+      <View>
+        <T w={500}>{label}</T>
+        {hint ? <T size={14} color={C.ink3}>{hint}</T> : null}
+      </View>
+      <View style={s.choices}>
+        {options.map(([v, text]) => {
+          const on = v === value;
+          return (
+            <Pressable key={v} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={text} onPress={() => onChange(v)}
+              style={[s.choice, on ? { backgroundColor: C.dark } : { boxShadow: SHADOW.raiseSm }]}>
+              {on && <Icon name="check" size={16} color={C.onDark} />}
+              <T w={500} size={15} color={on ? C.onDark : C.ink}>{text}</T>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+/* A tappable row that opens a page. */
+export function Row({ icon, title, text, onPress, danger, tail = "chevron-right" }: {
+  icon: IconName; title: string; text?: string; onPress: () => void; danger?: boolean; tail?: IconName;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
+      style={({ pressed, hovered }: any) => [s.row, (pressed || hovered) && { backgroundColor: C.surface2 }]}>
+      <View style={s.rowIcon}><Icon name={icon} size={20} color={danger ? C.u4 : C.ink} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <T w={500} color={danger ? C.u4 : C.ink}>{title}</T>
+        {text ? <T size={14} color={C.ink2}>{text}</T> : null}
+      </View>
+      <Icon name={tail} size={18} color={C.ink3} />
+    </Pressable>
+  );
+}
+
+/* Asks before something that can't be undone, with the password when the server wants it. */
+export function Confirm({ visible, title, text, action, password, onClose, onConfirm }: {
+  visible: boolean; title: string; text: string; action: string; password?: boolean;
+  onClose: () => void; onConfirm: (password: string) => Promise<void>;
+}) {
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = () => { if (busy) return; setPw(""); setError(null); onClose(); };
+  const go = async () => {
+    if (busy || (password && !pw)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm(pw);
+      setPw("");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+      <View style={s.backdrop}>
+        <View style={s.dialog} accessibilityViewIsModal accessibilityLabel={title}>
+          <T w={500} size={22} accessibilityRole="header">{title}</T>
+          <T color={C.ink2}>{text}</T>
+          {password && <Field label="Current password" secret value={pw} onChangeText={setPw} autoCapitalize="none" autoComplete="current-password" onSubmitEditing={go} />}
+          {error && <Message tone="error">{error}</Message>}
+          <View style={s.dialogBtns}>
+            <Btn label="Cancel" variant="soft" onPress={close} disabled={busy} />
+            <Btn label={busy ? "One moment…" : action} onPress={go} disabled={busy || (password && !pw)} />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const s = StyleSheet.create({
+  inputWrap: { flexDirection: "row", alignItems: "center", borderRadius: R.sm, backgroundColor: C.surface, borderWidth: 1.5, borderColor: "#cbbcaf" },
+  input: { flex: 1, minWidth: 0, minHeight: 50, paddingHorizontal: 16, fontFamily: FONT[400], fontSize: 17, color: C.ink, outlineWidth: 0 } as any,
+  eye: { paddingHorizontal: 14, minHeight: 44, justifyContent: "center" },
+  message: { flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 14, borderRadius: R.sm, backgroundColor: C.surface, borderWidth: 1 },
+  center: { alignItems: "center", justifyContent: "center", gap: 12, paddingVertical: 64 },
+  empty: { alignItems: "center", gap: 12, paddingVertical: 48 },
+  emptyIcon: { width: 64, height: 64, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: C.peach },
+  choices: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  choice: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: C.surface },
+  row: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12, paddingHorizontal: 12, borderRadius: R.sm },
+  rowIcon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: C.surface2 },
+  backdrop: { flex: 1, backgroundColor: "rgba(18,17,16,0.45)", alignItems: "center", justifyContent: "center", padding: 16 },
+  dialog: { width: "100%", maxWidth: 440, gap: 16, backgroundColor: C.surface, borderRadius: R.lg, padding: 24, boxShadow: "0 12px 40px rgba(18,17,16,0.25)" },
+  dialogBtns: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 10 },
+});

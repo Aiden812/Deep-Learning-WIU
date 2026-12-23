@@ -1,3 +1,5 @@
+import { authHeaders } from './api';
+
 export type VideoMedia = { uri: string; name: string; mime?: string; file?: Blob };
 export type ZipMedia = { uri: string; name: string };
 export type ReconMode = 'preview' | 'detailed';
@@ -35,7 +37,7 @@ export async function startRecon(base: string, media: VideoMedia | null, arkit: 
       form.append('files', await response.blob(), media.name);
     } else form.append('files', { uri: media.uri, name: media.name, type: media.mime || 'video/mp4' } as unknown as Blob);
   } else throw new Error('Choose a video or record a scan first.');
-  const response = await fetch(`${base}/api/recon`, { method: 'POST', body: form, signal });
+  const response = await fetch(`${base}/api/recon`, { method: 'POST', body: form, signal, headers: authHeaders() });
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : `The 3D server returned HTTP ${response.status}.`);
   if (typeof body?.job_id !== 'string' || !body.job_id) throw new Error('The 3D server did not return a job ID.');
@@ -51,7 +53,7 @@ export function pollRecon(base: string, id: string, update: (s: ReconStatus) => 
     request = new AbortController();
     const timeout = setTimeout(() => request?.abort(), 12000);
     try {
-      const res = await fetch(`${base}/api/recon/${encodeURIComponent(id)}/status`, { signal: request.signal });
+      const res = await fetch(`${base}/api/recon/${encodeURIComponent(id)}/status`, { signal: request.signal, headers: authHeaders() });
       if (!live) return;
       if (res.status === 404 || res.status === 410) { unavailable(true); return; }
       if (!res.ok) throw new Error('Status unavailable');

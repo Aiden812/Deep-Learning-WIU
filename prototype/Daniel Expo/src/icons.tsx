@@ -71,8 +71,40 @@ import VideoOffIcon from "lucide-react-native/icons/video-off";
 import WalletIcon from "lucide-react-native/icons/wallet";
 import XIcon from "lucide-react-native/icons/x";
 import ZapIcon from "lucide-react-native/icons/zap";
+import ArrowLeftIcon from "lucide-react-native/icons/arrow-left";
+import ArrowRightIcon from "lucide-react-native/icons/arrow-right";
+import BoxIcon from "lucide-react-native/icons/box";
+import ChevronRightIcon from "lucide-react-native/icons/chevron-right";
+import CircleUserIcon from "lucide-react-native/icons/circle-user";
+import CopyIcon from "lucide-react-native/icons/copy";
+import DownloadIcon from "lucide-react-native/icons/download";
+import EyeOffIcon from "lucide-react-native/icons/eye-off";
+import CompareIcon from "lucide-react-native/icons/git-compare-arrows";
+import HistoryIcon from "lucide-react-native/icons/history";
+import HouseIcon from "lucide-react-native/icons/house";
+import KeyIcon from "lucide-react-native/icons/key-round";
+import LogOutIcon from "lucide-react-native/icons/log-out";
+import QuestionIcon from "lucide-react-native/icons/message-circle-question-mark";
+import RefreshIcon from "lucide-react-native/icons/refresh-cw";
+import SendIcon from "lucide-react-native/icons/send";
 
 const ICONS = {
+  "arrow-left": ArrowLeftIcon,
+  "arrow-right": ArrowRightIcon,
+  "box": BoxIcon,
+  "chevron-right": ChevronRightIcon,
+  "circle-user": CircleUserIcon,
+  "copy": CopyIcon,
+  "download": DownloadIcon,
+  "eye-off": EyeOffIcon,
+  "compare": CompareIcon,
+  "history": HistoryIcon,
+  "house": HouseIcon,
+  "key": KeyIcon,
+  "log-out": LogOutIcon,
+  "question": QuestionIcon,
+  "refresh": RefreshIcon,
+  "send": SendIcon,
   "arrow-down-to-line": ArrowDownToLineIcon,
   "arrow-up-right": ArrowUpRightIcon,
   "book-marked": BookMarkedIcon,

@@ -37,19 +37,6 @@ export function CardTitle({ children }: { children: ReactNode }) {
   return <T w={500} size={22} style={{ letterSpacing: -0.2, marginBottom: 16, lineHeight: 28 }}>{children}</T>;
 }
 
-/* ---------- Section heading ---------- */
-export function SectionHead({ icon, title, narrow }: { icon: IconName; title: string; narrow: boolean }) {
-  const box = narrow ? 52 : 64;
-  return (
-    <View style={s.sectionHead}>
-      <View style={[s.sectionIcon, { width: box, height: box, borderRadius: narrow ? 18 : 22 }]}>
-        <Icon name={icon} size={narrow ? 24 : 28} />
-      </View>
-      <T w={400} size={narrow ? 30 : 44} style={{ letterSpacing: -1.2, lineHeight: narrow ? 34 : 48, flexShrink: 1 }}>{title}</T>
-    </View>
-  );
-}
-
 /* ---------- Buttons ---------- */
 type BtnVariant = "dark" | "light" | "soft" | "muted";
 export function Btn({ label, icon, onPress, variant = "dark", size = "md", block, disabled, href, style }: {
@@ -133,8 +120,6 @@ export const isWeb = Platform.OS === "web";
 
 const s = StyleSheet.create({
   card: { backgroundColor: C.surface, borderRadius: R.lg, boxShadow: SHADOW.raise },
-  sectionHead: { flexDirection: "row", alignItems: "center", gap: 18, marginBottom: 28 },
-  sectionIcon: { alignItems: "center", justifyContent: "center", backgroundColor: C.surface, boxShadow: SHADOW.raiseSm },
   btn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderRadius: 999, alignSelf: "flex-start" },
   chip: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 999, backgroundColor: C.surface },
   switch: { width: 52, height: 30, borderRadius: 999, padding: 4 },

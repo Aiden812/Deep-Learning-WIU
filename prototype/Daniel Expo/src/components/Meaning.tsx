@@ -1,10 +1,10 @@
-/* "What this means": what it is, how urgent, how it happens, what happens if left alone. */
+/* "What it means": what it is, how urgent, how it happens, what happens if left alone. */
 import { StyleSheet, View } from "react-native";
 import { condition } from "../art";
 import { CONDITIONS, URGENCY_COLORS, URGENCY_LABELS, type ConditionKey } from "../data";
 import { Icon } from "../icons";
 import { C, R, SHADOW } from "../theme";
-import { Art, Card, CardTitle, SectionHead, T, type Layout } from "./ui";
+import { Art, Card, CardTitle, T, type Layout } from "./ui";
 
 export function UnderstandSection({ layout, conditionKey: key }: { layout: Layout; conditionKey: ConditionKey }) {
   const c = CONDITIONS[key];
@@ -17,8 +17,7 @@ export function UnderstandSection({ layout, conditionKey: key }: { layout: Layou
 
   return (
     <View>
-      <SectionHead icon="book-open" title={key === "normal" ? "What this means" : `About ${c.name.toLowerCase()}`} narrow={layout.narrow} />
-      <View style={{ gap: 32 }}>
+      <View style={{ gap: layout.narrow ? 20 : 32 }}>
         {row(
           <Card narrow={layout.narrow} style={[s.what, !layout.narrow && { flexDirection: "row", alignItems: "center" }, twoCol && { flex: 1 }]}>
             <View style={s.whatArt}><Art xml={condition(key)} style={{ width: layout.narrow ? 120 : 123, aspectRatio: 120 / 140 }} /></View>

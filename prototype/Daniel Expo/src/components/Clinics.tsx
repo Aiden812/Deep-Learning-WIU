@@ -1,31 +1,58 @@
-/* "Get it checked": clinic map and list, area picker, home-care products. */
+/* Clinic map and list with the area picker, and home-care products. */
+import * as Location from "expo-location";
 import { useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { product } from "../art";
-import { AREAS, CLINICS, CLINIC_TYPES, CONDITIONS, PRODUCTS, type ClinicType, type ConditionKey } from "../data";
+import { AREAS, CLINICS, CLINIC_TYPES, CONDITIONS, DEFAULT_LOCATION, PRODUCTS, type ClinicType, type ConditionKey } from "../data";
 import { Icon, type IconName } from "../icons";
 import { C, R, SHADOW } from "../theme";
 import ClinicMap from "./map/ClinicMap";
 import type { MapState } from "./map/mapHtml";
-import { Art, Btn, Card, CardTitle, Chip, SectionHead, T, open, type Layout } from "./ui";
+import { Art, Btn, Card, CardTitle, Chip, T, open, type Layout } from "./ui";
 
 export type Filter = "best" | "all" | ClinicType;
 export type Place = { lat: number; lng: number; label: string; shared: boolean };
 
-type Props = {
-  layout: Layout;
-  conditionKey: ConditionKey;
-  location: Place;
-  areaLabel: string;
-  onArea: (label: string) => void;
-  onLocate: () => void;
-  mapNote: { icon: IconName; text: string };
-  filter: Filter;
-  onFilter: (f: Filter) => void;
-  activeClinic: string | null;
-  focusSeq: number;
-  onFocusClinic: (id: string) => void;
-};
+type Props = { layout: Layout; conditionKey: ConditionKey };
+
+// The chosen area carries over between the Clinics tab and result pages for this visit only.
+let lastPlace: Place = { ...DEFAULT_LOCATION, shared: false };
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function useClinicFinder() {
+  const [location, setPlace] = useState<Place>(lastPlace);
+  const [mapNote, setMapNote] = useState<{ icon: IconName; text: string }>({
+    icon: location.shared ? "locate-fixed" : "info",
+    text: location.shared ? "Distances from your location (never stored)." : `Distances from ${location.label}.`,
+  });
+  const [filter, onFilter] = useState<Filter>("best");
+  const [activeClinic, setActiveClinic] = useState<string | null>(null);
+  const [focusSeq, setFocusSeq] = useState(0);
+  const setLocation = (p: Place) => { lastPlace = p; setPlace(p); };
+
+  const onArea = (label: string) => {
+    const a = AREAS.find((x) => x.label === label)!;
+    setLocation({ lat: a.lat, lng: a.lng, label: a.label, shared: false });
+    setMapNote({ icon: "info", text: `Distances from ${a.label}.` });
+  };
+  const onLocate = async () => {
+    setMapNote({ icon: "loader", text: "Finding you…" });
+    try {
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (!perm.granted) throw new Error("denied");
+      const pos = await Promise.race([
+        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+        wait(10000).then(() => { throw new Error("timeout"); }),
+      ]);
+      setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: "Your location", shared: true });
+      setMapNote({ icon: "locate-fixed", text: "Distances from your location (never stored)." });
+    } catch {
+      setMapNote({ icon: "info", text: `Couldn't get your location. Showing distances from ${location.label}.` });
+    }
+  };
+  const onFocusClinic = (id: string) => { setActiveClinic(id); setFocusSeq((n) => n + 1); };
+  return { location, areaLabel: location.label, mapNote, filter, onFilter, activeClinic, focusSeq, onArea, onLocate, onFocusClinic };
+}
 
 function haversine(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const R = 6371, r = Math.PI / 180;
@@ -46,8 +73,8 @@ function clinicsForView(key: ConditionKey, loc: Place, filter: Filter) {
   return list.sort((a, b) => (Number(b.best) - Number(a.best)) || (a.km - b.km)).slice(0, 5);
 }
 
-export function ActSection(p: Props) {
-  const { layout } = p;
+export function ClinicFinder({ layout, conditionKey }: Props) {
+  const p = { ...useClinicFinder(), conditionKey };
   const [areaOpen, setAreaOpen] = useState(false);
   const c = CONDITIONS[p.conditionKey];
   const list = useMemo(() => clinicsForView(p.conditionKey, p.location, p.filter), [p.conditionKey, p.location, p.filter]);
@@ -134,39 +161,9 @@ export function ActSection(p: Props) {
 
   return (
     <View>
-      <SectionHead icon="map-pin" title="Get it checked" narrow={layout.narrow} />
-      <View style={{ flexDirection: twoCol ? "row" : "column", gap: 32 }}>
+      <View style={{ flexDirection: twoCol ? "row" : "column", gap: layout.narrow ? 20 : 32 }}>
         {twoCol ? <View style={{ flex: 1.5, minWidth: 0 }}>{mapCard}</View> : mapCard}
         {twoCol ? <View style={{ flex: 1, minWidth: 0 }}>{clinicCard}</View> : clinicCard}
-      </View>
-
-      <Card narrow={layout.narrow} style={{ marginTop: 32 }}>
-        <CardTitle>Home care that helps</CardTitle>
-        <View style={s.products}>
-          {c.products.map((pr) => {
-            const item = PRODUCTS[pr.id];
-            const q = encodeURIComponent(item.search + " Singapore");
-            return (
-              <Pressable key={pr.id} onPress={() => open(`https://www.google.com/search?tbm=shop&q=${q}`)} accessibilityRole="link"
-                style={({ hovered }: any) => [s.product, { flexBasis: layout.narrow ? "100%" : 240 }, hovered && { transform: [{ translateY: -2 }] }]}>
-                <View style={s.productArt}><Art xml={product(pr.id)} style={{ width: 58, height: 58 }} /></View>
-                <View style={{ flex: 1 }}>
-                  <T w={500} style={{ lineHeight: 21 }}>{item.name}</T>
-                  <T size={14} color={C.ink2} style={{ marginTop: 2 }}>{pr.why}</T>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 }}>
-                    <T w={500} size={14}>Find in shops</T><Icon name="arrow-up-right" size={16} />
-                  </View>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      </Card>
-
-      <View style={s.soon}>
-        <Icon name="wallet" color={C.ink2} />
-        <T size={15} color={C.ink2}>Cost estimate after CHAS & MediSave</T>
-        <View style={s.soonPill}><T w={500} size={13}>Coming soon</T></View>
       </View>
 
       <Modal visible={areaOpen} transparent animationType="fade" onRequestClose={() => setAreaOpen(false)}>
@@ -186,6 +183,33 @@ export function ActSection(p: Props) {
         </Pressable>
       </Modal>
     </View>
+  );
+}
+
+export function HomeCare({ layout, conditionKey }: Props) {
+  return (
+    <Card narrow={layout.narrow}>
+      <CardTitle>Home care that helps</CardTitle>
+      <View style={s.products}>
+        {CONDITIONS[conditionKey].products.map((pr) => {
+          const item = PRODUCTS[pr.id];
+          const q = encodeURIComponent(item.search + " Singapore");
+          return (
+            <Pressable key={pr.id} onPress={() => open(`https://www.google.com/search?tbm=shop&q=${q}`)} accessibilityRole="link"
+              style={({ hovered }: any) => [s.product, { flexBasis: layout.narrow ? "100%" : 240 }, hovered && { transform: [{ translateY: -2 }] }]}>
+              <View style={s.productArt}><Art xml={product(pr.id)} style={{ width: 58, height: 58 }} /></View>
+              <View style={{ flex: 1 }}>
+                <T w={500} style={{ lineHeight: 21 }}>{item.name}</T>
+                <T size={14} color={C.ink2} style={{ marginTop: 2 }}>{pr.why}</T>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 }}>
+                  <T w={500} size={14}>Find in shops</T><Icon name="arrow-up-right" size={16} />
+                </View>
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+    </Card>
   );
 }
 
@@ -219,8 +243,6 @@ const s = StyleSheet.create({
     borderRadius: R.md, backgroundColor: C.surface, boxShadow: SHADOW.raiseSm,
   },
   productArt: { width: 76, height: 76, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.peach },
-  soon: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, marginTop: 24 },
-  soonPill: { paddingVertical: 4, paddingHorizontal: 12, borderRadius: 999, backgroundColor: C.peach },
   backdrop: { flex: 1, backgroundColor: "rgba(18,17,16,0.45)", alignItems: "center", justifyContent: "center", padding: 16 },
   sheet: { width: "100%", maxWidth: 380, backgroundColor: C.surface, borderRadius: R.lg, padding: 20, boxShadow: SHADOW.raise },
   areaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12, paddingHorizontal: 14, borderRadius: R.sm },

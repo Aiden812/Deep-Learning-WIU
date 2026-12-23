@@ -36,6 +36,9 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
+# accounts, saved screenings and photos (personal data)
+/userdata
+
 # generated native folders
 /ios
 /android
