@@ -32,15 +32,15 @@ export default function Home() {
               We can't reach the server right now. We'll keep trying.
             </Message>
           )}
-          <View style={[s.hero, { minHeight: layout.narrow ? 0 : 280 }]}>
-            {!layout.narrow && <HeroArt style={s.art} />}
-            <View style={{ maxWidth: 480, gap: 14, zIndex: 1 }}>
-              <T w={300} size={layout.narrow ? 34 : 48} color={C.onDark} style={{ letterSpacing: -1.6, lineHeight: layout.narrow ? 38 : 52 }}>
-                {latest ? "Time for another check?" : "Check your teeth in a minute"}
+          <View style={[s.hero, { padding: layout.narrow ? 24 : 36, flexDirection: layout.narrow ? "column" : "row", alignItems: layout.narrow ? "stretch" : "center" }]}>
+            <View style={{ flex: layout.narrow ? undefined : 1.1, gap: 14 }}>
+              <T w={400} size={layout.narrow ? 33 : Math.min(48, layout.width * 0.05)} color={C.onDark} style={{ letterSpacing: -1.6, lineHeight: layout.narrow ? 38 : 52 }}>
+                {latest ? "Time for another check?" : "Check your teeth\nin a minute"}
               </T>
-              <T color={C.onDark2}>We'll guide you one step at a time. All you need is a clear photo of your teeth.</T>
+              <T color={C.onDark2} style={{ maxWidth: 420 }}>We'll guide you one step at a time. All you need is a clear photo of your teeth.</T>
               <Btn label="Start a check" icon="camera" variant="light" size="lg" onPress={start} style={{ marginTop: 8 }} />
             </View>
+            <HeroArt style={layout.narrow ? { maxWidth: 285, width: "100%", alignSelf: "center" } : { flex: 1 }} />
           </View>
 
           <View style={{ flexDirection: layout.wide ? "row" : "column", gap: layout.narrow ? 20 : 32, alignItems: layout.wide ? "flex-start" : "stretch" }}>
@@ -77,8 +77,7 @@ export default function Home() {
 }
 
 const s = StyleSheet.create({
-  hero: { backgroundColor: C.dark, borderRadius: R.lg, overflow: "hidden", padding: 32, justifyContent: "center" },
-  art: { position: "absolute", right: 0, top: 0, bottom: 0, width: "44%" },
+  hero: { backgroundColor: C.dark, borderRadius: R.lg, overflow: "hidden", gap: 20 },
   samples: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   sample: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: C.surface2 },
 });

@@ -37,14 +37,14 @@ export function AuthPage({ title, intro, action, check, onSubmit, children, belo
     <Page title={title} intro={intro} width={480} back={() => (router.canGoBack() ? router.back() : router.replace("/welcome"))}>
       {(layout) => (
         <>
-          <Card narrow={layout.narrow} style={{ gap: 18 }}>
+          <Card narrow={layout.narrow} style={{ gap: 22 }}>
             {children(submit)}
             {error && (
               <Message tone="error" action={error.offline ? <Btn label="Server settings" icon="server" variant="soft" size="sm" onPress={() => router.push("/server")} /> : undefined}>
                 {error.text}
               </Message>
             )}
-            <Btn label={busy ? "One moment…" : action} size="lg" block disabled={busy} onPress={submit} />
+            <Btn label={busy ? "One moment…" : action} size="lg" style={{ marginTop: 4 }} block disabled={busy} onPress={submit} />
           </Card>
           {below}
         </>

@@ -1,10 +1,10 @@
 /* "What it means": what it is, how urgent, how it happens, what happens if left alone. */
-import { StyleSheet, View } from "react-native";
-import { condition } from "../art";
+import { Image, StyleSheet, View } from "react-native";
+import { conditionArt } from "../art";
 import { CONDITIONS, URGENCY_COLORS, URGENCY_LABELS, type ConditionKey } from "../data";
 import { Icon } from "../icons";
 import { C, R, SHADOW } from "../theme";
-import { Art, Card, CardTitle, T, type Layout } from "./ui";
+import { Card, CardTitle, T, type Layout } from "./ui";
 
 export function UnderstandSection({ layout, conditionKey: key }: { layout: Layout; conditionKey: ConditionKey }) {
   const c = CONDITIONS[key];
@@ -20,7 +20,7 @@ export function UnderstandSection({ layout, conditionKey: key }: { layout: Layou
       <View style={{ gap: layout.narrow ? 20 : 32 }}>
         {row(
           <Card narrow={layout.narrow} style={[s.what, !layout.narrow && { flexDirection: "row", alignItems: "center" }, twoCol && { flex: 1 }]}>
-            <View style={s.whatArt}><Art xml={condition(key)} style={{ width: layout.narrow ? 120 : 123, aspectRatio: 120 / 140 }} /></View>
+            <View style={s.whatArt}><Image source={conditionArt[key]} resizeMode="contain" style={{ width: "100%", height: "100%" }} /></View>
             <T size={layout.narrow ? 20 : 23} style={{ lineHeight: layout.narrow ? 27 : 31, letterSpacing: -0.2, flex: layout.narrow ? undefined : 1 }}>{c.what}</T>
           </Card>,
           <Card narrow={layout.narrow} style={twoCol && { flex: 1 }}>
@@ -86,7 +86,7 @@ export function UnderstandSection({ layout, conditionKey: key }: { layout: Layou
 
 const s = StyleSheet.create({
   what: { backgroundColor: C.peach, gap: 24 },
-  whatArt: { width: 150, height: 150, borderRadius: R.md, overflow: "hidden", backgroundColor: C.surface, alignItems: "center", justifyContent: "flex-end" },
+  whatArt: { width: 150, height: 150, borderRadius: R.md, overflow: "hidden", backgroundColor: C.surface, alignSelf: "center" },
   meter: { flexDirection: "row", gap: 6, height: 14 },
   meterSeg: { flex: 1, borderRadius: 999, backgroundColor: C.surface2 },
   verdict: { flexDirection: "row", alignItems: "center", gap: 16, marginTop: 20 },

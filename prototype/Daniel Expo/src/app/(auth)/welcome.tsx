@@ -31,7 +31,7 @@ export default function Welcome() {
               </Message>
             )}
             <View style={[s.hero, { padding: pad, flexDirection: layout.narrow ? "column" : "row", minHeight: layout.narrow ? 0 : 460 }]}>
-              {layout.narrow && <HeroArt style={{ height: 200, marginTop: -pad, marginHorizontal: -pad }} />}
+              {layout.narrow && <HeroArt style={{ width: "100%", maxWidth: 335, alignSelf: "center" }} />}
               <View style={{ flex: layout.narrow ? undefined : 1.25, justifyContent: "center", zIndex: 1 }}>
                 <T w={300} size={h1} color={C.onDark} accessibilityRole="header" style={{ letterSpacing: -h1 * 0.045, lineHeight: h1 * 1.04 }}>
                   Check your teeth in a minute
@@ -44,7 +44,7 @@ export default function Welcome() {
                   <Btn label="Sign in" onPress={() => router.push("/sign-in")} style={{ backgroundColor: C.dark3 }} />
                 </View>
               </View>
-              {!layout.narrow && <HeroArt style={{ flex: 1, marginVertical: -pad, marginRight: -pad, minHeight: 320 }} />}
+              {!layout.narrow && <HeroArt style={{ flex: 1 }} />}
             </View>
             <View style={{ flexDirection: layout.narrow ? "column" : "row", gap: layout.narrow ? 16 : 32 }}>
               {WHAT.map((x) => (

@@ -1,14 +1,14 @@
 /* A saved screening in a list, and the pieces it shares with the compare page. */
 import { useEffect, useState } from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
-import { condition } from "../art";
+import { conditionArt } from "../art";
 import { CONDITIONS } from "../data";
 import { Icon } from "../icons";
 import { fromRecord } from "../screening";
 import { useScreenings, type Saved } from "../state/screenings";
 import { C, R, SHADOW } from "../theme";
 import { ringOf } from "./ResultBody";
-import { Art, Dot, T } from "./ui";
+import { Dot, T } from "./ui";
 
 export const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" });
 export const time = (t: number) => new Date(t * 1000).toLocaleTimeString("en-SG", { hour: "numeric", minute: "2-digit" });
@@ -25,7 +25,7 @@ export function Thumb({ item, size }: { item: Saved; size: number }) {
   return (
     <View style={[s.thumb, { width: size, height: size }]}>
       {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityIgnoresInvertColors />
-        : <Art xml={condition(item.condition)} style={{ width: size * 0.7, height: size * 0.8 }} />}
+        : <Image source={conditionArt[item.condition]} resizeMode="contain" style={{ width: "100%", height: "100%" }} />}
     </View>
   );
 }

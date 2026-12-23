@@ -21,6 +21,15 @@ export default function Root() {
     if (!link) { link = document.createElement("link"); link.rel = "icon"; document.head.appendChild(link); }
     link.href = FAVICON;
     document.body.style.backgroundColor = C.bg;
+    // The recessed wrapper draws focus and includes the password reveal button.
+    const style = document.createElement("style");
+    style.textContent = `input[data-testid="smile-field"]:focus { outline: none !important; }
+    input[data-testid="smile-field"]:is(:autofill, :-webkit-autofill) {
+      box-shadow: inset 0 0 0 1000px ${C.bg} !important;
+      -webkit-text-fill-color: ${C.ink};
+    }`;
+    document.head.appendChild(style);
+    return () => style.remove();
   }, []);
   return (
     <SafeAreaProvider>

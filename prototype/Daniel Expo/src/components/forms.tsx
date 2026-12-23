@@ -3,6 +3,8 @@ import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator, Modal, Pressable, StyleSheet, TextInput, View, type TextInputProps,
 } from "react-native";
+import Mail from "lucide-react-native/icons/mail";
+import Lock from "lucide-react-native/icons/lock";
 import { errorText } from "../api";
 import { Icon, type IconName } from "../icons";
 import { C, FONT, R, SHADOW } from "../theme";
@@ -11,19 +13,24 @@ import { Btn, Card, T } from "./ui";
 export function Field({ label, hint, secret, ...input }: TextInputProps & { label: string; hint?: string; secret?: boolean }) {
   const [hidden, setHidden] = useState(true);
   const [focus, setFocus] = useState(false);
+  const email = input.keyboardType === "email-address";
+  const Leading = secret ? Lock : email ? Mail : null;
   return (
-    <View style={{ gap: 6 }}>
-      <T w={500} size={15}>{label}</T>
-      <View style={[s.inputWrap, focus && { borderColor: C.ink }]}>
+    <View style={{ gap: 8 }}>
+      <T w={500} size={15} style={{ marginLeft: 4 }}>{label}</T>
+      <View style={[s.inputWrap, focus && s.focus]}>
+        {Leading && <View pointerEvents="none" style={{ paddingLeft: 18 }}><Leading size={18} strokeWidth={1.7} color={focus ? C.ink : C.ink3} /></View>}
         <TextInput
+          placeholder={email ? "you@example.com" : secret && input.autoComplete === "current-password" ? "Enter your password" : undefined}
           {...input}
+          testID="smile-field"
           accessibilityLabel={label}
           secureTextEntry={secret && hidden}
           autoCorrect={false}
           placeholderTextColor={C.ink3}
           onFocus={() => setFocus(true)}
           onBlur={() => setFocus(false)}
-          style={s.input}
+          style={[s.input, Leading && { paddingLeft: 12 }]}
         />
         {secret && (
           <Pressable accessibilityRole="button" accessibilityLabel={hidden ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`}
@@ -155,9 +162,10 @@ export function Confirm({ visible, title, text, action, password, onClose, onCon
 }
 
 const s = StyleSheet.create({
-  inputWrap: { flexDirection: "row", alignItems: "center", borderRadius: R.sm, backgroundColor: C.surface, borderWidth: 1.5, borderColor: "#cbbcaf" },
-  input: { flex: 1, minWidth: 0, minHeight: 50, paddingHorizontal: 16, fontFamily: FONT[400], fontSize: 17, color: C.ink, outlineWidth: 0 } as any,
-  eye: { paddingHorizontal: 14, minHeight: 44, justifyContent: "center" },
+  inputWrap: { flexDirection: "row", alignItems: "center", borderRadius: 19, overflow: "hidden", backgroundColor: C.bg, borderWidth: 1, borderColor: "#e2d6cc", boxShadow: SHADOW.insetSm },
+  focus: { borderColor: C.ink2, boxShadow: `${SHADOW.insetSm}, 0 0 0 3px ${C.peach}` },
+  input: { flex: 1, minWidth: 0, minHeight: 40, marginVertical: 7, marginRight: 8, backgroundColor: "transparent", paddingHorizontal: 16, fontFamily: FONT[400], fontSize: 17, color: C.ink, outlineWidth: 0 } as any,
+  eye: { paddingHorizontal: 16, minHeight: 44, justifyContent: "center" },
   message: { flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 14, borderRadius: R.sm, backgroundColor: C.surface, borderWidth: 1 },
   center: { alignItems: "center", justifyContent: "center", gap: 12, paddingVertical: 64 },
   empty: { alignItems: "center", gap: 12, paddingVertical: 48 },

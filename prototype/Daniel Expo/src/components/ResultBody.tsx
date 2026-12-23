@@ -1,13 +1,13 @@
 /* The result itself: the photo or drawing with the finding, how likely it is, and what was checked. */
 import { useState } from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
-import { condition } from "../art";
+import { conditionArt } from "../art";
 import { CLASS_ORDER, CONDITIONS } from "../data";
 import { Icon } from "../icons";
 import { LOW_CONFIDENCE, type Result } from "../screening";
 import { C, R, SHADOW } from "../theme";
 import { BottomFade, Bars, DetectionView, Ring } from "./ResultParts";
-import { Art, Card, T, type Layout } from "./ui";
+import { Card, T, type Layout } from "./ui";
 
 /* The number a result shows, and what it measures. */
 export const ringOf = (r: Result) => ({ pct: Math.round((r.ring?.value ?? r.probs?.[r.key] ?? 0) * 100), title: r.ring?.title || "Likelihood" });
@@ -20,7 +20,7 @@ export function ResultPicture({ result: res, layout, compact }: { result: Result
     <View style={[s.hero, { aspectRatio: small ? 4 / 3 : 16 / 10 }, isArt && { backgroundColor: C.peach }]}>
       {res.view ? <View style={StyleSheet.absoluteFill}><DetectionView view={res.view} /></View>
         : res.photoUrl ? <Image source={{ uri: res.photoUrl }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityLabel="The photo that was checked" />
-        : <Art xml={condition(res.key)} style={s.heroArt} />}
+        : <Image source={conditionArt[res.key]} resizeMode="contain" style={[s.heroArt, small && { width: "41%" }]} />}
       {res.demo && (
         <View style={s.simTag}><Icon name="flask-conical" size={14} color="#fff" /><T size={13} color="#fff">Sample · simulated</T></View>
       )}
@@ -93,7 +93,7 @@ export function ResultBody({ result: res, layout }: { result: Result; layout: La
 
 const s = StyleSheet.create({
   hero: { borderRadius: R.lg, overflow: "hidden", backgroundColor: C.dark, width: "100%", boxShadow: SHADOW.raise },
-  heroArt: { position: "absolute", right: "6%", bottom: 0, height: "92%", aspectRatio: 120 / 140 },
+  heroArt: { position: "absolute", right: "1%", top: "4%", height: "92%", width: "48%" },
   simTag: {
     position: "absolute", top: 14, left: 14, flexDirection: "row", alignItems: "center", gap: 6,
     paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: "rgba(18,17,16,0.72)", zIndex: 2,

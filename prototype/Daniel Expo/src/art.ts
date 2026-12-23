@@ -1,124 +1,16 @@
-/* Hand-drawn SVG illustrations: teeth, conditions and home-care products. Ported from
-   prototype/Daniel/js/art.js and rendered with react-native-svg's SvgXml. Gradient and clip ids
-   get a counter suffix so several drawings can share a web page without clashing. */
+/* Bundled clay renders shared by the result, explanation and history views. */
+import type { ImageSourcePropType } from "react-native";
 import type { ConditionKey, ProductId } from "./data";
 
-let uid = 0;
-const id = (p: string) => `${p}${++uid}`;
-
-const TOOTH = "M22 30C18 10 40 2 60 12C80 2 102 10 98 30C96 52 92 64 88 74C85 96 82 126 72 130C62 133 64 100 60 92C56 100 58 133 48 130C38 126 35 96 32 74C28 64 24 52 22 30Z";
-const CROWN = "M14 44C8 16 32 2 52 10C62 14 78 14 88 10C108 2 132 16 126 44C123 72 118 98 106 122C98 138 42 138 34 122C22 98 17 72 14 44Z";
-
-function enamel(gid: string, tint?: string | null) {
-  const mid = tint || "#efe7dd";
-  return `<radialGradient id="${gid}" cx=".34" cy=".26" r=".85">
-    <stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="${mid}"/><stop offset="1" stop-color="#b9ab9c"/></radialGradient>`;
-}
-
-function gum(red: boolean) {
-  const c = red ? "#d9727a" : "#e7a3a1";
-  return `<path d="M-120 96 Q-40 80 0 92 Q20 78 34 86 Q60 70 86 86 Q100 78 124 92 Q170 82 240 96 L240 200 L-120 200Z" fill="${c}"/>
-          <path d="M-120 112 Q60 92 240 112 L240 200 L-120 200Z" fill="${red ? "#c75e67" : "#dc9391"}"/>`;
-}
-
-function tooth(variant: ConditionKey) {
-  const g = id("en"), c = id("cl");
-  const tint = variant === "discolouration" ? "#e2c48f" : null;
-  let extra = "";
-  if (variant === "normal") {
-    extra = `<path d="M96 8l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="#4f9f7a"/>
-             <path d="M14 46l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#4f9f7a" opacity=".7"/>`;
-  } else if (variant === "calculus") {
-    extra = `<g clip-path="url(#${c})">
-      <path d="M26 66 Q34 58 42 66 Q50 56 60 66 Q70 56 78 66 Q86 58 94 66 L94 86 L26 86Z" fill="#d9a441"/>
-      <circle cx="38" cy="72" r="4" fill="#b98228"/><circle cx="58" cy="76" r="5" fill="#b98228"/>
-      <circle cx="78" cy="71" r="3.5" fill="#b98228"/><circle cx="68" cy="80" r="3" fill="#e9c47a"/>
-      <circle cx="46" cy="80" r="3" fill="#e9c47a"/></g>`;
-  } else if (variant === "caries") {
-    extra = `<path d="M62 22 Q72 16 80 24 Q86 34 76 40 Q66 44 60 36 Q56 28 62 22Z" fill="#5a3322"/>
-             <path d="M65 26 Q72 22 76 28 Q78 34 72 36 Q66 37 64 32Z" fill="#2c1810"/>
-             <path d="M44 34 Q48 30 52 34 Q52 39 47 39Z" fill="#8a5a3c" opacity=".7"/>`;
-  } else if (variant === "check") {
-    extra = `<circle cx="66" cy="38" r="15" fill="none" stroke="#c7772e" stroke-width="4"/>
-             <path d="M77 49l13 13" stroke="#c7772e" stroke-width="6" stroke-linecap="round"/>`;
-  } else if (variant === "discolouration") {
-    extra = `<g clip-path="url(#${c})" opacity=".55">
-      <path d="M20 40 Q60 32 100 40 L100 48 Q60 40 20 48Z" fill="#a8743b"/>
-      <path d="M24 58 Q60 50 96 58 L96 64 Q60 56 24 64Z" fill="#a8743b"/></g>`;
-  }
-  return `<svg viewBox="0 0 120 140" xmlns="http://www.w3.org/2000/svg">
-    <defs>${enamel(g, tint)}<clipPath id="${c}"><path d="${TOOTH}"/></clipPath></defs>
-    <path d="${TOOTH}" fill="url(#${g})"/>
-    ${extra}
-    ${gum(variant === "calculus")}
-  </svg>`;
-}
-
-function ulcer() {
-  const g1 = id("en"), g2 = id("en"), r = id("ur");
-  return `<svg viewBox="0 0 120 140" xmlns="http://www.w3.org/2000/svg">
-    <defs>${enamel(g1)}${enamel(g2)}
-      <radialGradient id="${r}" cx=".5" cy=".5" r=".5"><stop offset=".6" stop-color="#d9576a" stop-opacity=".9"/><stop offset="1" stop-color="#d9576a" stop-opacity="0"/></radialGradient>
-    </defs>
-    <g transform="translate(2 -40) scale(.5)"><path d="${TOOTH}" fill="url(#${g1})" transform="rotate(180 60 70)"/></g>
-    <g transform="translate(58 -40) scale(.5)"><path d="${TOOTH}" fill="url(#${g2})" transform="rotate(180 60 70)"/></g>
-    <path d="M-120 34 Q-40 26 0 30 Q30 22 60 30 Q90 22 120 30 Q170 26 240 34 L240 200 L-120 200Z" fill="#e7a3a1"/>
-    <path d="M-120 44 Q60 32 240 44" stroke="#f3c0bd" stroke-width="4" fill="none"/>
-    <ellipse cx="60" cy="88" rx="42" ry="30" fill="url(#${r})"/>
-    <ellipse cx="60" cy="88" rx="30" ry="19" fill="#f3e6c4"/>
-    <ellipse cx="54" cy="83" rx="11" ry="5" fill="#fbf4e2"/>
-  </svg>`;
-}
-
-function hypodontia() {
-  const g1 = id("en"), g2 = id("en");
-  return `<svg viewBox="0 0 120 140" xmlns="http://www.w3.org/2000/svg">
-    <defs>${enamel(g1)}${enamel(g2)}</defs>
-    <g transform="translate(-14 26) scale(.52)"><path d="${TOOTH}" fill="url(#${g1})"/></g>
-    <g transform="translate(72 26) scale(.52)"><path d="${TOOTH}" fill="url(#${g2})"/></g>
-    <g transform="translate(36 22) scale(.4)"><path d="${TOOTH}" fill="none" stroke="#6c84c4" stroke-width="6" stroke-dasharray="12 10" stroke-linecap="round"/></g>
-    <path d="M-120 96 Q60 76 240 96 L240 200 L-120 200Z" fill="#e7a3a1"/>
-    <path d="M-120 110 Q60 94 240 110 L240 200 L-120 200Z" fill="#dc9391"/>
-  </svg>`;
-}
-
-export function condition(key: ConditionKey) {
-  if (key === "ulcer") return ulcer();
-  if (key === "hypodontia") return hypodontia();
-  return tooth(key);
-}
-
-/* The hero's three floating crowns, one SVG each (same 560x640 canvas) so each can float on
-   its own animation. Layer them on top of each other. */
-const HERO_CROWNS = [
-  { x: 0, y: 120, r: -7 },
-  { x: 186, y: 64, r: 0 },
-  { x: 372, y: 140, r: 6 },
-];
-export const HERO_VIEWBOX = { w: 560, h: 640 };
-export function heroCrowns(): string[] {
-  return HERO_CROWNS.map((p) => {
-    const g = id("en"), m = id("mt"), s = id("sh");
-    return `<svg viewBox="0 0 560 640" preserveAspectRatio="xMidYMin slice" xmlns="http://www.w3.org/2000/svg">
-      <defs>${enamel(g)}
-        <linearGradient id="${m}" x1="0" x2="1"><stop offset="0" stop-color="#4a4743"/><stop offset=".45" stop-color="#d8d3cd"/><stop offset="1" stop-color="#3a3835"/></linearGradient>
-        <radialGradient id="${s}"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
-      </defs>
-      <g transform="translate(${p.x} ${p.y}) rotate(${p.r} 70 70) scale(1.3)">
-        <rect x="64" y="128" width="12" height="600" rx="6" fill="url(#${m})"/>
-        <path d="M54 126 L86 126 L80 150 L60 150Z" fill="url(#${m})"/>
-        <path d="${CROWN}" fill="url(#${g})"/>
-        <path d="M30 40 C30 24 46 18 56 22" stroke="#ffffff" stroke-width="7" stroke-linecap="round" fill="none" opacity=".75"/>
-        <ellipse cx="70" cy="136" rx="44" ry="6" fill="url(#${s})"/>
-      </g></svg>`;
-  });
-}
-
-/* All three crowns in one still SVG (the result card's empty state). */
-export function heroTeeth(): string {
-  const parts = heroCrowns().map((svg) => svg.replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, ""));
-  return `<svg viewBox="0 0 560 640" preserveAspectRatio="xMidYMin slice" xmlns="http://www.w3.org/2000/svg">${parts.join("")}</svg>`;
-}
+export const conditionArt: Record<ConditionKey, ImageSourcePropType> = {
+  calculus: require("../assets/conditions/calculus.png"),
+  caries: require("../assets/conditions/caries.png"),
+  check: require("../assets/conditions/check.png"),
+  discolouration: require("../assets/conditions/discolouration.png"),
+  hypodontia: require("../assets/conditions/hypodontia.png"),
+  normal: require("../assets/conditions/normal.png"),
+  ulcer: require("../assets/conditions/ulcer.png"),
+};
 
 /* The topbar's tooth mark. */
 export const BRAND_TOOTH = `<svg viewBox="0 0 100 110" xmlns="http://www.w3.org/2000/svg"><path fill="#f6f0ea" d="M20 22C18 8 34 2 50 9c16-7 32-1 30 13-2 22-4 34-8 44-3 18-5 36-12 38-7 1-6-22-10-26-4 4-3 27-10 26-7-2-9-20-12-38-4-10-6-22-8-44Z"/></svg>`;

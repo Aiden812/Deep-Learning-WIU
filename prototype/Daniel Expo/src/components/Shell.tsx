@@ -1,11 +1,11 @@
 /* The frame every page sits in: header (brand, tabs on wide screens, 995), the guided-flow steps,
    scrolling content, and the Back / Next bar. The phone tab bar is TabBar, drawn by (tabs)/_layout. */
 import { useNavigation, usePathname, useRouter, type Href } from "expo-router";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
-import { Animated, Easing, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AccessibilityInfo, Animated, Easing, Image, type StyleProp, type ViewStyle, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
-import { BRAND_TOOTH, heroCrowns } from "../art";
+import { BRAND_TOOTH } from "../art";
 import type { IconName } from "../icons";
 import { Icon } from "../icons";
 import { useAuth } from "../state/auth";
@@ -184,28 +184,44 @@ export function SafetyLine() {
 }
 
 /* ---------- Floating teeth ---------- */
-function FloatingCrown({ xml, delay }: { xml: string; delay: number }) {
+const ivory = require("../../assets/ivory.png");
+const teeth = [
+  { left: "0%", top: "26%", width: "35%", angle: "-12deg" },
+  { left: "65%", top: "23%", width: "35%", angle: "24deg" },
+  { left: "27%", top: "2%", width: "46%", angle: "8deg" },
+] as const;
+
+function FloatingTooth({ index, still }: { index: number; still: boolean }) {
   const t = useRef(new Animated.Value(0)).current;
+  const { angle, ...position } = teeth[index];
   useEffect(() => {
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(t, { toValue: 1, duration: 3000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      Animated.timing(t, { toValue: 0, duration: 3000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-    ]));
-    const timer = setTimeout(() => loop.start(), delay);
-    return () => { clearTimeout(timer); loop.stop(); };
-  }, []);
+    if (still) return;
+    const move = (toValue: number) => Animated.timing(t, {
+      toValue, duration: 3200, easing: Easing.inOut(Easing.sin), useNativeDriver: true,
+    });
+    const loop = Animated.loop(Animated.sequence([move(-6), move(0)]));
+    const timer = setTimeout(() => loop.start(), index * 850);
+    return () => { clearTimeout(timer); loop.stop(); t.setValue(0); };
+  }, [index, still, t]);
   return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [0, -10] }) }] }]}>
-      <SvgXml xml={xml} width="100%" height="100%" />
+    <Animated.View style={{ position: "absolute", ...position, aspectRatio: 600 / 650, transform: [{ translateY: t }, { rotate: angle }] }}>
+      <Image source={ivory} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
     </Animated.View>
   );
 }
 
-export function HeroArt({ style }: { style?: any }) {
-  const crowns = useMemo(() => heroCrowns(), []);
+export function HeroArt({ style }: { style?: StyleProp<ViewStyle> }) {
+  const [still, setStill] = useState(true);
+  useEffect(() => {
+    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setStill);
+    AccessibilityInfo.isReduceMotionEnabled().then(setStill);
+    return () => sub.remove();
+  }, []);
   return (
-    <View style={[{ overflow: "hidden" }, style]} pointerEvents="none">
-      {crowns.map((xml, i) => <FloatingCrown key={i} xml={xml} delay={i * 1000} />)}
+    <View style={[{ alignItems: "center", justifyContent: "center" }, style]} pointerEvents="none">
+      <View style={{ width: "100%", maxWidth: 500, aspectRatio: 1.72 }}>
+        {teeth.map((_, i) => <FloatingTooth key={i} index={i} still={still} />)}
+      </View>
     </View>
   );
 }
