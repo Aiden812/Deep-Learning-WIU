@@ -22,6 +22,7 @@ from PIL import Image
 APP = Path(__file__).resolve().parents[1]
 TMP = Path(tempfile.mkdtemp(prefix="smilecheck-test-"))
 os.environ["PROTO_USERDATA"] = str(TMP)
+os.environ["SMILECHECK_AI_KEY"] = ""
 os.environ["LLM_PROVIDER"] = "none"  # never call an outside AI service from a test
 os.environ.pop("PROTO_RECON_DEMO", None)
 
@@ -88,16 +89,22 @@ class ServerTest(unittest.TestCase):
         accounts._failures.clear()
         self.c = TestClient(server.app)
 
-    def account(self):
+    def consent(self, h, version=None, **choice):
+        return self.c.post("/api/me/consent", headers=h, json={"version": version or accounts.CONSENT_VERSION} | choice)
+
+    def account(self, save=True):
         global _n
         _n += 1
         email = f"user{_n}@example.com"
-        r = self.c.post("/api/auth/sign-up", json={"name": "Mei Lin", "email": email, "password": PASSWORD})
+        r = self.c.post("/api/auth/sign-up", json={"name": "Mei Lin", "email": email, "password": PASSWORD,
+                                                       "terms": accounts.CONSENT_VERSION})
         self.assertEqual(r.status_code, 200, r.text)
+        if save:
+            self.consent({"Authorization": f"Bearer {r.json()['token']}"}, history=True)
         return email, {"Authorization": f"Bearer {r.json()['token']}"}, r.json()["recovery_code"]
 
     def save(self, h, key="calculus", client_id="client-0001", **over):
-        data = {"record": json.dumps({"key": key, "kicker": "Looks most like"}), "client_id": client_id, "consent": "yes"} | over
+        data = {"record": json.dumps({"key": key, "kicker": "Looks most like"}), "client_id": client_id} | over
         return self.c.post("/api/history", headers=h, data=data, files={"photo": ("x.jpg", jpeg(), "image/jpeg")})
 
     # ---------------------------------------------------------- access
@@ -125,10 +132,11 @@ class ServerTest(unittest.TestCase):
     # ---------------------------------------------------------- accounts
     def test_sign_up_validation_and_duplicates(self):
         email, _, _ = self.account()
-        up = lambda **k: self.c.post("/api/auth/sign-up", json={"name": "A", "email": "new@example.com", "password": PASSWORD} | k).status_code  # noqa: E731
+        up = lambda **k: self.c.post("/api/auth/sign-up", json={"name": "A", "email": "new@example.com", "password": PASSWORD, "terms": accounts.CONSENT_VERSION} | k).status_code  # noqa: E731
         self.assertEqual(up(email="nope"), 400)
         self.assertEqual(up(password="short"), 400)
         self.assertEqual(up(name="   "), 400)
+        self.assertEqual((up(terms=""), up(terms="old")), (400, 409))
         self.assertEqual(up(email=email.upper()), 409)
 
     def test_sign_in_and_out(self):
@@ -181,6 +189,59 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.c.get("/api/me", headers=h).status_code, 200)
         self.assertEqual(self.c.get("/api/me", headers=other).status_code, 401)
 
+    # ---------------------------------------------------------- consent
+    def test_sign_up_covers_checks_until_withdrawn(self):
+        _, h, _ = self.account(save=False)
+        check = lambda: self.c.post("/api/predict", headers=h, files=[("files", ("a.jpg", jpeg(), "image/jpeg"))]).status_code  # noqa: E731
+        me = lambda: self.c.get("/api/me", headers=h).json()["consent"]  # noqa: E731
+        self.assertEqual([check(), check()], [200, 200])
+        self.assertEqual((me()["check"], me()["history"]), (True, False))
+        self.consent(h, check=False)
+        self.assertEqual(me(), {"check": False, "check_at": None, "history": False, "history_asked": False})
+        self.assertEqual(check(), 403)
+        self.assertEqual(self.consent(h, history=True).status_code, 400)
+        self.assertEqual(self.consent(h, version="old", check=True).status_code, 409)
+        self.assertEqual(self.consent(h, check=True).status_code, 200)
+        self.assertEqual(check(), 200)
+        self.consent(h, history=True)
+        self.assertEqual(self.consent(h, version="old", check=False).status_code, 200, "withdrawing must always work")
+        self.assertEqual((check(), me()["history"]), (403, False))
+
+    def test_save_question_is_asked_once(self):
+        for answer in (True, False):
+            _, h, _ = self.account(save=False)
+            asked = lambda: self.c.get("/api/me", headers=h).json()["consent"]["history_asked"]  # noqa: E731
+            self.assertFalse(asked())
+            self.assertEqual(self.consent(h, history=answer).json()["consent"]["history"], answer)
+            self.assertTrue(asked())
+
+    def test_saving_is_optional(self):
+        _, h, _ = self.account(save=False)
+        self.assertEqual(self.save(h).status_code, 403)
+        self.assertEqual(self.save(h, save_once="yes").status_code, 200)
+        self.assertEqual(self.save(h, client_id="client-0002").status_code, 403, "saving one result isn't saving them all")
+        self.consent(h, history=True)
+        self.assertEqual(self.save(h, client_id="client-0002").status_code, 200)
+        self.consent(h, history=False)
+        self.assertEqual(self.save(h, client_id="client-0003").status_code, 403)
+        self.assertEqual(len(self.c.get("/api/history", headers=h).json()["screenings"]), 2)
+
+    def test_new_wording_asks_again(self):
+        from unittest.mock import patch
+        _, h, _ = self.account()
+        with patch.object(accounts, "CONSENT_VERSION", "later"):
+            self.assertFalse(self.c.get("/api/me", headers=h).json()["consent"]["check"])
+        app = (APP / "src/components/Consent.tsx").read_text(encoding="utf-8")
+        self.assertIn(f'CONSENT_VERSION = "{accounts.CONSENT_VERSION}"', app)
+
+    def test_consent_changes_are_recorded(self):
+        _, h, _ = self.account()
+        self.consent(h, check=True)  # no change, so no new row
+        self.consent(h, check=False)
+        z = zipfile.ZipFile(io.BytesIO(self.c.get(self.c.post("/api/me/export", headers=h).json()["url"]).content))
+        log = json.loads(z.read("smilecheck.json"))["consents"]
+        self.assertEqual([(c["kind"], c["agreed"]) for c in log], [("check", True), ("history", True), ("check", False), ("history", False)])
+
     # ---------------------------------------------------------- history
     def test_save_and_read_back(self):
         _, h, _ = self.account()
@@ -196,11 +257,10 @@ class ServerTest(unittest.TestCase):
 
     def test_save_rules(self):
         _, h, _ = self.account()
-        self.assertEqual(self.save(h, consent="").status_code, 400)
         self.assertEqual(self.save(h, key="cancer").status_code, 400)
         self.assertEqual(self.save(h, record=json.dumps({"key": "caries", "demo": True})).status_code, 400)
         self.assertEqual(self.save(h, record="[" * 5000).status_code, 400)
-        r = self.c.post("/api/history", headers=h, data={"record": '{"key":"caries"}', "client_id": "client-0002", "consent": "yes"},
+        r = self.c.post("/api/history", headers=h, data={"record": '{"key":"caries"}', "client_id": "client-0002"},
                         files={"photo": ("x.jpg", b"not a photo", "image/jpeg")})
         self.assertEqual(r.status_code, 400)
         self.assertEqual(self.c.get("/api/history", headers=h).json()["screenings"], [])
@@ -251,6 +311,66 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(est(condition=key).status_code, 200, key)
         self.assertTrue(est(condition="check").json()["routine_visit"])
         self.assertEqual(est(condition="nonsense").status_code, 400)
+
+    def test_chat(self):
+        from unittest.mock import patch
+        _, h, _ = self.account()
+        turn = {"question": "Can I remove tartar at home? Call 91234567", "answer": "Ask about scaling."}
+        with patch.dict(os.environ, SMILECHECK_AI_KEY="test"), patch("requests.post") as post:
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "<think>private</think>Ask a dentist about scaling. [1]"}}]}
+            body = {"question": "Will it hurt?", "history": [turn]}
+            result = self.c.post("/api/ask", headers=h, json=body).json()
+            self.assertEqual(result["mode"], "llm")
+            self.assertNotIn("private", result["answer"])
+            self.assertEqual(post.call_args.args[0], "http://192.168.1.148:8080/v1/chat/completions")
+            payload = post.call_args.kwargs["json"]
+            self.assertEqual(payload["reasoning_effort"], "medium")
+            self.assertEqual(payload["model"], "qwen3.8-flash-next-uncensored-radiance")
+            self.assertIn("remove tartar", str(payload))
+            self.assertNotIn("91234567", str(payload))
+            post.side_effect = TimeoutError()
+            self.assertEqual(self.c.post("/api/ask", headers=h, json=body).json()["mode"], "extractive")
+            self.assertEqual(self.c.post("/api/ask", headers=h, json={"question": "I can't breathe"}).json()["route"], "emergency")
+            self.assertEqual(post.call_count, 3)
+
+    def test_greeting(self):
+        from unittest.mock import patch
+        _, h, _ = self.account()
+        body = {"question": "hi", "condition": "discolouration"}
+        send = lambda: self.c.post("/api/ask", headers=h, json=body).json()
+        self.assertIn("tooth staining", send()["answer"])
+        with patch.dict(os.environ, SMILECHECK_AI_KEY="test"), patch("requests.post") as post:
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "Hello! How can I help?"}}]}
+            self.assertEqual(send()["mode"], "llm")
+            self.assertIn("tooth staining", str(post.call_args.kwargs["json"]))
+            body["question"] = "Hi, I can't breathe"
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "[EMERGENCY] Call 995 now."}}]}
+            self.assertEqual(send()["route"], "emergency")
+            self.assertEqual(post.call_count, 2)
+
+    def test_off_topic_after_greeting(self):
+        from unittest.mock import patch
+        _, h, _ = self.account()
+        body = {"question": "explain how cpus work", "condition": "discolouration",
+                "history": [{"question": "hi", "answer": "Hi! Ask me about tooth staining."}]}
+        with patch.dict(os.environ, SMILECHECK_AI_KEY="test"), patch("requests.post") as post:
+            send = lambda: self.c.post("/api/ask", headers=h, json=body).json()
+            for reply in ["I'm better with teeth than chips!", "Still curious about processors? I stick to dental care."]:
+                post.return_value.json.return_value = {"choices": [{"message": {"content": reply}}]}
+                result = send()
+                self.assertEqual(result["mode"], "llm")
+                self.assertEqual(result["answer"], reply)
+                self.assertIn(body["history"][-1]["answer"], str(post.call_args.kwargs["json"]))
+                body["history"].append({"question": body["question"], "answer": reply})
+            body["question"] = "Can you diagnose me?"
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "I cannot diagnose you or suggest a dose."}}]}
+            self.assertEqual(send()["answer"], "I cannot diagnose you or suggest a dose.")
+            prompts = [call.kwargs["json"]["messages"][0] for call in post.call_args_list]
+            self.assertEqual(len(prompts), 3)
+            self.assertTrue(all(prompt == prompts[0] for prompt in prompts))
+            post.side_effect = TimeoutError()
+            body["question"] = "Explain how CPUs work"
+            self.assertIn("Can a cleaning remove stains?", send()["answer"])
 
     def test_ask(self):
         _, h, _ = self.account()

@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import type { ReactNode } from "react";
 import type { Result } from "../screening";
 import { useScreenings, useResult, type ResultState } from "../state/screenings";
+import { useChat } from "../state/chat";
 import { useServer } from "../state/server";
 import { Empty, Loading, Message } from "./forms";
 import { BackNext, Page, Steps } from "./Shell";
@@ -12,6 +13,7 @@ export function ResultPage({ step, title, intro, children }: {
   step: 4 | 5 | 6 | 7; title: string | ((r: Result) => string); intro?: string;
   children: (result: Result, layout: Layout, state: ResultState, id: string) => ReactNode;
 }) {
+  const chat = useChat();
   const router = useRouter();
   const id = String(useLocalSearchParams().id);
   const state = useResult(id);
@@ -26,7 +28,7 @@ export function ResultPage({ step, title, intro, children }: {
   const nextLabel = { 4: "What it means", 5: "What it may cost", 6: "Get it checked", 7: "Finish" }[step];
 
   const ask = meta?.features?.ask && result
-    ? <Btn label="Ask a question" icon="question" variant="soft" onPress={() => router.push(`/ask?condition=${result.key}&id=${id}`)} /> : undefined;
+    ? <Btn label="Ask AI about this result" icon="sparkles" variant="soft" onPress={() => chat?.({ condition: result.key, id })} /> : undefined;
   return (
     <Page title={result ? (typeof title === "string" ? title : title(result)) : "Your result"} intro={result ? intro : undefined} action={ask}
       steps={<Steps current={step} resultId={result ? id : undefined} guided={guided} />}

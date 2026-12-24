@@ -40,6 +40,10 @@ PREFS = {
     "age": {"under60", "60plus"},
 }
 
+# Which terms people accepted. Change it here and in src/components/Consent.tsx whenever
+# src/app/terms.tsx changes what is collected or why: everyone is asked again before their next check.
+CONSENT_VERSION = "2026-12-24"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,6 +70,15 @@ CREATE TABLE IF NOT EXISTS screenings (
   has_photo INTEGER NOT NULL DEFAULT 0,
   UNIQUE (user_id, client_id)
 );
+CREATE TABLE IF NOT EXISTS consents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  granted INTEGER NOT NULL,
+  version TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS consents_by_user ON consents (user_id, id);
 CREATE INDEX IF NOT EXISTS screenings_by_user ON screenings (user_id, created_at DESC);
 """
 
@@ -192,7 +205,31 @@ def current_user(request: Request) -> dict:
 
 def public(user) -> dict:
     return {"email": user["email"], "name": user["name"], "prefs": json.loads(user["prefs"]),
-            "created_at": user["created_at"]}
+            "created_at": user["created_at"], "consent": consent_of(user["id"])}
+
+
+# ------------------------------------------------------------------ consent
+# Two separate choices: having photos checked ("check", part of the terms accepted at sign-up), and
+# keeping results and one photo each ("history", optional). Every change is a new row, so there is a dated record of what was agreed and when.
+def consent_of(user_id: int) -> dict:
+    """What the user currently agrees to. Agreement to an older wording doesn't count."""
+    with db() as con:
+        rows = con.execute("SELECT * FROM consents WHERE id IN (SELECT MAX(id) FROM consents WHERE user_id = ? GROUP BY kind)",
+                           (user_id,)).fetchall()
+    current = {r["kind"]: r for r in rows if r["version"] == CONSENT_VERSION}
+    on = {k: r["created_at"] for k, r in current.items() if r["granted"]}
+    return {"check": "check" in on, "check_at": on.get("check"), "history": "check" in on and "history" in on,
+            "history_asked": "history" in current}  # False until they answer, so the app knows to ask
+
+
+def _record_consent(con: sqlite3.Connection, user_id: int, changes: list[tuple[str, bool]]) -> None:
+    con.executemany("INSERT INTO consents (user_id, kind, granted, version, created_at) VALUES (?, ?, ?, ?, ?)",
+                    [(user_id, k, int(v), CONSENT_VERSION, time.time()) for k, v in changes])
+
+
+def consent_log(user_id: int) -> list:
+    with db() as con:
+        return con.execute("SELECT * FROM consents WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
 
 
 # ------------------------------------------------------------------ validation
@@ -226,6 +263,7 @@ class SignUp(BaseModel):
     name: str
     email: str
     password: str
+    terms: str = ""  # the version of the terms that was accepted
 
 
 class SignIn(BaseModel):
@@ -244,6 +282,12 @@ class Profile(BaseModel):
     prefs: dict[str, str] | None = None
 
 
+class Consent(BaseModel):
+    version: str
+    check: bool | None = None
+    history: bool | None = None
+
+
 class ChangePassword(BaseModel):
     current: str
     password: str
@@ -256,6 +300,10 @@ class Confirm(BaseModel):
 @router.post("/auth/sign-up")
 def sign_up(body: SignUp):
     name, email, password = _name(body.name), _email(body.email), _new_password(body.password)
+    if not body.terms:
+        raise HTTPException(400, "Accept the Terms of Service to create an account.")
+    if body.terms != CONSENT_VERSION:
+        raise HTTPException(409, "The terms have changed. Reload the app, then read them again.")
     code = new_recovery_code()
     with db() as con:
         try:
@@ -263,6 +311,7 @@ def sign_up(body: SignUp):
                               (email, name, hash_password(password), _recovery_hash(code), time.time())).lastrowid
         except sqlite3.IntegrityError:
             raise HTTPException(409, "There is already an account with that email. Sign in instead.")
+        _record_consent(con, uid, [("check", True)])
         token = _start_session(con, uid)
         user = con.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     return {"token": token, "user": public(user), "recovery_code": code}
@@ -327,6 +376,25 @@ def update_me(body: Profile, request: Request):
     with db() as con:
         con.execute("UPDATE users SET name = ?, prefs = ? WHERE id = ?", (name, json.dumps(prefs), user["id"]))
     return public({**user, "name": name, "prefs": json.dumps(prefs)})
+
+
+@router.post("/me/consent")
+def set_consent(body: Consent, request: Request):
+    user = current_user(request)
+    if (body.check or body.history) and body.version != CONSENT_VERSION:
+        raise HTTPException(409, "The terms have changed. Reload the app, then read them again.")
+    now = consent_of(user["id"])
+    check = now["check"] if body.check is None else body.check
+    if body.history and not check:
+        raise HTTPException(400, "Accept the Terms of Service first.")
+    # Withdrawing the check withdraws saving too.
+    history = check and (now["history"] if body.history is None else body.history)
+    changes = [(k, v) for k, v in (("check", check), ("history", history)) if v != now[k]]
+    if body.history is False and not now["history_asked"]:
+        changes.append(("history", False))  # "Don't save" is an answer too
+    with db() as con:
+        _record_consent(con, user["id"], changes)
+    return public(user)
 
 
 def confirm_password(request: Request, password: str) -> dict:

@@ -1,10 +1,11 @@
 <#
 SmileCheck SG (Expo) — one command to run everything.
 
-  .\run.ps1                web    (default) build if needed, serve app + screening API,
-                                      open http://127.0.0.1:8713 in your browser
-  .\run.ps1 dev            dev    screening server + `npx expo start --web` (hot reload on :8081)
-  .\run.ps1 phone          phone  screening server + `npx expo start` (scan the QR in Expo Go)
+  .\run.ps1                dev    (default) opens http://localhost:8081. Saved edits show up by
+                                      themselves, in the pages and in the server: no restarts
+  .\run.ps1 phone          phone  the same for a phone: scan the QR in Expo Go
+  .\run.ps1 web            web    the finished build, for demos and other devices on the Wi-Fi:
+                                      build if needed, serve on http://127.0.0.1:8713. No live edits
 
 The mode is also accepted as -Mode <web|dev|phone>.
 
@@ -20,7 +21,7 @@ If this app's server is already answering, it is reused instead of started again
 before accounts were added is refused: stop it first.
 
 In web mode the server runs in this window: Ctrl+C stops it. In dev/phone mode the
-server runs in its own window and this script closes it when expo exits.
+server (live.py) runs in its own window and this script closes it when expo exits.
 
 If script execution is blocked, run:  powershell -ExecutionPolicy Bypass -File run.ps1
 #>
@@ -29,7 +30,7 @@ param(
     [Parameter(Position = 0)]
     [Alias("Mode")]
     [ValidateSet("web", "dev", "phone")]
-    [string]$Param = "web",
+    [string]$Param = "dev",
     [switch]$Rebuild,
     [switch]$Setup,
     [switch]$NoBrowser
@@ -56,6 +57,12 @@ function Assert-CurrentServer {
     }
 }
 
+# True when the running server is live.py, which picks up edits.
+function Test-Live {
+    try { (Invoke-RestMethod "$Url/api/live" -TimeoutSec 5).live -eq $true }
+    catch { $false }
+}
+
 # True when dist/ is missing or older than the app's source.
 function Test-StaleBuild {
     $index = Join-Path $Here "dist\index.html"
@@ -75,7 +82,7 @@ if ($Setup -or -not (Test-Path (Join-Path $Here "node_modules\expo-router"))) {
     if ($rc) { throw "npm install failed" }
 }
 
-& python -c "import fastapi, uvicorn, multipart, torch, torchvision, numpy, PIL, ultralytics, transformers, cv2" 2>$null
+& python -c "import dotenv, requests, fastapi, uvicorn, multipart, torch, torchvision, numpy, PIL, ultralytics, transformers, cv2" 2>$null
 if ($Setup -or $LASTEXITCODE -ne 0) {
     Write-Host "==> installing Python screening dependencies (the first run downloads torch, so it can take a while)" -ForegroundColor Cyan
     & python -m pip install -r $Req
@@ -123,12 +130,14 @@ switch ($Param) {
     { $_ -in "dev", "phone" } {
         $svc = $null
         if (Test-Server) {
-            Assert-CurrentServer
-            Write-Host "==> screening server already running at $Url" -ForegroundColor DarkGray
+            if (-not (Test-Live)) {
+                throw "A server that doesn't pick up edits is already running at $Url. Stop it once (Ctrl+C in its window), then run this again."
+            }
+            Write-Host "==> live screening server already running at $Url" -ForegroundColor DarkGray
         }
         else {
             Write-Host "==> starting the screening server in its own window ($Url)" -ForegroundColor Cyan
-            $svc = Start-Process python -ArgumentList "`"$Here\server.py`"" -WorkingDirectory $Root -PassThru
+            $svc = Start-Process python -ArgumentList "`"$Here\live.py`"" -WorkingDirectory $Root -PassThru
             $ready = $false
             for ($i = 0; $i -lt 240; $i++) {   # model loading can take a minute
                 if (Test-Server) { $ready = $true; break }

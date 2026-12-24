@@ -9,6 +9,7 @@ import { Btn, Card, T, isWeb } from "../../../components/ui";
 import { Icon } from "../../../icons";
 import { pickFromCamera, pickFromLibrary, usePasteAndDrop } from "../../../platform/pickMedia";
 import { describe } from "../../../screening";
+import { useAuth } from "../../../state/auth";
 import { useScreenings, type NewMedia } from "../../../state/screenings";
 import { C, R, SHADOW } from "../../../theme";
 
@@ -17,10 +18,11 @@ const pasteKey = isWeb && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘V" : 
 
 export default function AddPhotos() {
   const router = useRouter();
-  const { consent, media, addMedia, removeMedia } = useScreenings();
+  const consent = !!useAuth().user?.consent?.check;
+  const { media, addMedia, removeMedia } = useScreenings();
   const [error, setError] = useState<string | null>(null);
 
-  // Opened by its address, or by going back after a finished check: start at the beginning.
+  // Opened by its address without having agreed yet: start at the beginning.
   useFocusEffect(useCallback(() => { if (!consent) router.replace("/check"); }, [consent]));
 
   const add = useCallback((items: NewMedia[]) => { setError(null); if (items.length) addMedia(items); }, [addMedia]);

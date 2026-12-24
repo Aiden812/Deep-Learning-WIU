@@ -1,15 +1,18 @@
 /* The frame every page sits in: header (brand, tabs on wide screens, 995), the guided-flow steps,
    scrolling content, and the Back / Next bar. The phone tab bar is TabBar, drawn by (tabs)/_layout. */
 import { useNavigation, usePathname, useRouter, type Href } from "expo-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, Image, type StyleProp, type ViewStyle, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Animated, Easing, Image, type StyleProp, type ViewStyle, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
 import { BRAND_TOOTH } from "../art";
 import type { IconName } from "../icons";
 import { Icon } from "../icons";
+import { useChat } from "../state/chat";
+import { useServer } from "../state/server";
 import { useAuth } from "../state/auth";
 import { C, MAXW, R, SHADOW } from "../theme";
+import { EASE, useReducedMotion } from "./motion";
 import { Btn, Chip, NarrowProvider, T, isWeb, open, useLayout, type Layout } from "./ui";
 
 export const TABS: { href: "/" | "/history" | "/clinics" | "/account"; label: string; icon: IconName }[] = [
@@ -27,24 +30,32 @@ function Header({ layout, tabs, back }: { layout: Layout; tabs: boolean; back?: 
   const router = useRouter();
   const path = usePathname();
   const { user } = useAuth();
+  const chat = useChat();
+  const { meta } = useServer();
+  const showChat = chat && meta?.features?.ask && !path.startsWith("/result/");
   return (
     <View style={[s.topbar, { paddingTop: insets.top + 12, paddingHorizontal: gutter(layout) }]}>
       {back && <RoundBtn icon="arrow-left" label="Back" onPress={back} />}
       <Pressable accessibilityRole="link" accessibilityLabel="SmileCheck SG home" onPress={() => router.dismissTo(user ? "/" : "/welcome")} style={s.brand}>
         <View style={s.brandMark}><SvgXml xml={BRAND_TOOTH} width={20} height={22} /></View>
-        <T w={600} size={20} numberOfLines={1} style={{ letterSpacing: -0.2 }}>
+        {(!showChat || layout.width >= (back ? 490 : 420)) && <T w={600} size={20} numberOfLines={1} style={{ letterSpacing: -0.2 }}>
           SmileCheck <T w={400} size={20} color={C.ink3}>SG</T>
-        </T>
+        </T>}
       </Pressable>
       {tabs && layout.wide && (
         <View style={s.navChips} accessibilityRole="tablist">
           {TABS.map((t) => <Chip key={t.href} label={t.label} icon={t.icon} active={path === t.href} onPress={() => router.navigate(t.href)} />)}
         </View>
       )}
+      {showChat && <Pressable accessibilityRole="button" accessibilityLabel="Ask SmileCheck AI" onPress={() => chat({})}
+        style={[s.sos, { backgroundColor: C.dark }, !(tabs && layout.wide) && { marginLeft: "auto" }]}>
+        {layout.width >= 370 && <Icon name="sparkles" color={C.peach} />}
+        <T size={16} w={600} color={C.onDark}>Ask AI</T>
+      </Pressable>}
       <Pressable accessibilityRole="link" accessibilityLabel="Dental emergency: call 995" onPress={() => open("tel:995")}
-        style={[s.sos, !(tabs && layout.wide) && { marginLeft: "auto" }]}>
+        style={[s.sos, !showChat && !(tabs && layout.wide) && { marginLeft: "auto" }]}>
         <Icon name="siren" size={18} color="#fff" />
-        <T w={600} size={16} color="#fff">{layout.narrow ? "995" : "Emergency 995"}</T>
+        <T w={600} size={16} color="#fff">{layout.narrow || (tabs && layout.width < 1240) ? "995" : "Emergency 995"}</T>
       </Pressable>
     </View>
   );
@@ -120,9 +131,9 @@ export function Steps({ current, resultId, guided = true }: { current: number; r
 }
 
 /* ---------- Page ---------- */
-export function Page({ title, intro, steps, back, footer, tabs, width = MAXW, hideTitle, action, children }: {
+export function Page({ title, intro, steps, back, footer, tabs, width = MAXW, hideTitle, center, action, onScroll, children }: {
   title: string; intro?: string; steps?: ReactNode; back?: () => void; footer?: ReactNode; tabs?: boolean;
-  width?: number; hideTitle?: boolean; action?: ReactNode; children: (layout: Layout) => ReactNode;
+  width?: number; hideTitle?: boolean; /* Middle of the screen when it fits; scrolls from the top when it doesn't. */ center?: boolean; action?: ReactNode; onScroll?: () => void; children: (layout: Layout) => ReactNode;
 }) {
   const layout = useLayout();
   const insets = useSafeAreaInsets();
@@ -134,8 +145,8 @@ export function Page({ title, intro, steps, back, footer, tabs, width = MAXW, hi
     <NarrowProvider value={layout.narrow}>
       <KeyboardAvoidingView style={s.root} behavior={isWeb ? undefined : "padding"}>
         <Header layout={layout} tabs={!!tabs} back={back} />
-        <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingHorizontal: pad, paddingTop: layout.narrow ? 8 : 16, paddingBottom: footer ? 32 : 40 + (tabs ? 0 : insets.bottom) }}>
-          <View style={[column, { gap: layout.narrow ? 20 : 28 }]}>
+        <ScrollView style={{ flex: 1 }} onScroll={onScroll} scrollEventThrottle={32} keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingHorizontal: pad, paddingTop: layout.narrow ? 8 : 16, paddingBottom: footer ? 32 : 40 + (tabs ? 0 : insets.bottom) }}>
+          <View style={[column, { gap: layout.narrow ? 20 : 28 }, center && { marginVertical: "auto" }]}>
             {steps}
             {!hideTitle && (
               <View style={s.titleRow}>
@@ -191,36 +202,44 @@ const teeth = [
   { left: "27%", top: "2%", width: "46%", angle: "8deg" },
 ] as const;
 
-function FloatingTooth({ index, still }: { index: number; still: boolean }) {
+function FloatingTooth({ index, still, enter }: { index: number; still: boolean | null; enter?: boolean }) {
   const t = useRef(new Animated.Value(0)).current;
+  const arrive = useRef(new Animated.Value(enter ? 0 : 1)).current;
   const { angle, ...position } = teeth[index];
   useEffect(() => {
-    if (still) return;
+    if (!enter || still === null) return;
+    if (still) return arrive.setValue(1);
+    // The big middle tooth lands first, then its neighbours.
+    const land = Animated.timing(arrive, { toValue: 1, duration: 900, delay: [260, 380, 120][index], easing: EASE, useNativeDriver: !isWeb });
+    land.start();
+    return () => land.stop();
+  }, [arrive, enter, index, still]);
+  useEffect(() => {
+    if (still !== false) return;
     const move = (toValue: number) => Animated.timing(t, {
-      toValue, duration: 3200, easing: Easing.inOut(Easing.sin), useNativeDriver: true,
+      toValue, duration: 3200, easing: Easing.inOut(Easing.sin), useNativeDriver: !isWeb,
     });
     const loop = Animated.loop(Animated.sequence([move(-6), move(0)]));
     const timer = setTimeout(() => loop.start(), index * 850);
     return () => { clearTimeout(timer); loop.stop(); t.setValue(0); };
   }, [index, still, t]);
   return (
-    <Animated.View style={{ position: "absolute", ...position, aspectRatio: 600 / 650, transform: [{ translateY: t }, { rotate: angle }] }}>
+    <Animated.View style={{ position: "absolute", ...position, aspectRatio: 600 / 650, opacity: arrive, transform: [
+      { translateY: t }, { translateY: arrive.interpolate({ inputRange: [0, 1], outputRange: [70, 0] }) },
+      { rotate: arrive.interpolate({ inputRange: [0, 1], outputRange: [`${parseInt(angle) * 2.5}deg`, angle] }) },
+    ] }}>
       <Image source={ivory} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
     </Animated.View>
   );
 }
 
-export function HeroArt({ style }: { style?: StyleProp<ViewStyle> }) {
-  const [still, setStill] = useState(true);
-  useEffect(() => {
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setStill);
-    AccessibilityInfo.isReduceMotionEnabled().then(setStill);
-    return () => sub.remove();
-  }, []);
+/* `enter` makes the teeth rise into place the first time they're shown. */
+export function HeroArt({ style, enter }: { style?: StyleProp<ViewStyle>; enter?: boolean }) {
+  const still = useReducedMotion();
   return (
     <View style={[{ alignItems: "center", justifyContent: "center" }, style]} pointerEvents="none">
       <View style={{ width: "100%", maxWidth: 500, aspectRatio: 1.72 }}>
-        {teeth.map((_, i) => <FloatingTooth key={i} index={i} still={still} />)}
+        {teeth.map((_, i) => <FloatingTooth key={i} index={i} still={still} enter={enter} />)}
       </View>
     </View>
   );

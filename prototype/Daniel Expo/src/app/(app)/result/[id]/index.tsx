@@ -14,9 +14,10 @@ import { useServer } from "../../../../state/server";
 export default function ResultStep() {
   const router = useRouter();
   const { meta } = useServer();
-  const { retrySave, remove, saved, lastVideo } = useScreenings();
+  const { saveOne, remove, saved, lastVideo } = useScreenings();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const save = async (id: string) => { setBusy(true); await saveOne(id); setBusy(false); };
   return (
     <ResultPage step={4} title="Your result">
       {(result, layout, { savedId, savedAt, saveError, guided }, id) => {
@@ -27,8 +28,13 @@ export default function ResultStep() {
             {savedAt && <Message tone="good">{guided ? "Saved to your history" : "Checked"} on {day(savedAt)}, {time(savedAt)}.</Message>}
             {saveError && !savedId && (
               <Message tone="error" action={<Btn label={busy ? "Saving…" : "Save again"} icon="refresh" variant="soft" size="sm" disabled={busy}
-                onPress={async () => { setBusy(true); await retrySave(id); setBusy(false); }} />}>
+                onPress={() => save(id)} />}>
                 This result isn't in your history yet, and will be lost if you leave the app. {saveError}
+              </Message>
+            )}
+            {!result.demo && !savedId && !saveError && (
+              <Message action={<Btn label={busy ? "Saving…" : "Save this result"} icon="history" variant="soft" size="sm" disabled={busy} onPress={() => save(id)} />}>
+                This result isn't saved, and will be lost if you leave the app. Saving keeps it and one photo in your history.
               </Message>
             )}
             <ResultBody result={result} layout={layout} />

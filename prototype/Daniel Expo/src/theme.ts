@@ -9,6 +9,8 @@ export const C = {
   ink: "#171513",
   ink2: "#5d5650",
   ink3: "#6b625b",
+  scroll: "#bfae9f", // scroll bar on the web; ink3 while in use
+
   dark: "#121110",
   dark2: "#1f1d1b",
   dark3: "#2c2926",

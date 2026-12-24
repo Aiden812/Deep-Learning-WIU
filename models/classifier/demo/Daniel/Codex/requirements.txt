@@ -10,3 +10,7 @@ ultralytics>=8.3
 # mouth gate (mouth_gate.py)
 transformers
 opencv-python
+
+# SmileCheck Expo chat
+python-dotenv
+requests

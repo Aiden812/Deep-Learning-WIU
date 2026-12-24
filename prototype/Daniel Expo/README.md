@@ -5,24 +5,24 @@ The [SmileCheck SG web prototype](../Daniel/README.md) rebuilt as one Expo app. 
 - **on the web**, served by `server.py` at http://127.0.0.1:8713/ (or `npx expo start --web` while developing), and
 - **on a phone in Expo Go**, connected to the same screening server over Wi-Fi.
 
-Screening works the same way as in the web prototype. `server.py` imports `prototype/Daniel/server.py`, which imports Daniel's demo `app.py`, so both front ends run the same models, thresholds, video handling and result combining: mouth gate, then the issue gate, then the YOLO detector, on every photo and every video frame. The sample results on Home are simulated, and never saved.
+Screening works the same way as in the web prototype. `server.py` imports `prototype/Daniel/server.py`, which imports Daniel's demo `app.py`, so both front ends run the same models, thresholds, video handling and result combining: mouth gate, then the issue gate, then the YOLO detector, on every photo and every video frame. The sample results opened with `?demo=` (see below) are simulated, and never saved.
 
 People sign in, are guided through a check one page at a time, and keep a history they can reopen and compare.
 
 | Page | What it does |
 | --- | --- |
 | Welcome, Create account, Sign in, Reset password | Email and password. A recovery code, shown once, resets a forgotten password (no email is sent). |
-| 1 Get ready | Photo tips and consent |
+| 1 Get ready | Photo tips |
 | 2 Add photos | Upload, camera, or (web) paste and drop |
 | 3 Checking | Progress, or what to do about a photo that can't be read |
-| 4 Your result | The finding, saved to history |
+| 4 Your result | The finding, saved to history if the user chose that |
 | 5 What it means | The condition and how urgent it is |
 | 6 What it may cost | An estimate after CHAS and MediSave, from `cost/` |
 | 7 Get it checked | Clinics and home care |
 | History, Compare | Saved results; two of them side by side |
 | Ask a question | Answers with sources, from `genai/rag/` |
 | 3D view | Guided recording and 3D builds, when the server runs with `RECON=1` |
-| Account | Profile, password, recovery code, data download, deletion, server address |
+| Account | Permissions (saving results, photo checks), terms, profile, password, recovery code, data download, deletion, server address |
 
 ## Run it
 
@@ -30,12 +30,14 @@ People sign in, are guided through a check one page at a time, and keep a histor
 
 ```powershell
 cd "prototype\Daniel Expo"
-.\run.ps1            # web (default): installs what's missing, builds, serves, opens http://127.0.0.1:8713
-.\run.ps1 dev        # dev: server + `npx expo start --web` with hot reload (http://localhost:8081)
-.\run.ps1 phone      # phone: server + `npx expo start`, scan the QR in Expo Go
+.\run.ps1            # dev (default): opens http://localhost:8081, and saved edits show up by themselves
+.\run.ps1 phone      # phone: the same, scan the QR in Expo Go
+.\run.ps1 web        # web: the finished build at http://127.0.0.1:8713, for demos. No live edits
 ```
 
-The web app is rebuilt when its source has changed. If an older SmileCheck server (from before accounts) is still running, the script asks you to stop it first.
+In dev and phone mode you don't restart anything after an edit. Expo reloads the pages, and `live.py` runs the server: it swaps in edited server code in about a second and keeps the models loaded. An edit with an error is printed in the server's window, and the last working version keeps running. Edits to the model code or `.env` reload the models too, which takes longer. New npm or Python packages, and edits to `app.json`, still need a restart.
+
+In web mode, the app is rebuilt when its source has changed. If an older SmileCheck server (from before accounts) is still running, the script asks you to stop it first.
 
 Switches: `-Rebuild` (force a fresh web build), `-Setup` (force reinstalling dependencies), `-NoBrowser`. If script execution is blocked, run `powershell -ExecutionPolicy Bypass -File run.ps1`.
 
@@ -112,11 +114,14 @@ An optional Playwright smoke check, `tests/guided_capture_browser.mjs`, runs aga
 
 Accounts and history live on the server, in `prototype/Daniel Expo/userdata/` (ignored by git; `PROTO_USERDATA` moves it): a SQLite database and one folder of photos per account. Back up or delete that folder to back up or reset everything.
 
-- Each screening saves its result and **one** photo, resized to 1280 px with its metadata removed. Other photos and full videos are deleted after the check.
+- Consent is given **at sign-up** and stored as a dated log (`consents` table). Accepting the Terms of Service covers having photos checked (required for `/api/predict`); saving results is a separate choice, asked in a pop-up after the first sign-in (off until they say yes). Accounts that haven't accepted the current terms are asked on Get ready. Either can be withdrawn under **Account > Your permissions**. The user can also save a single result from its page.
+- If you change what is collected or why, update `src/app/terms.tsx`, and `CONSENT_VERSION` in both `src/components/Consent.tsx` and `accounts.py`. Everyone is then asked again.
+- A saved screening keeps its result and **one** photo, resized to 1280 px with its metadata removed. Other photos and full videos are deleted after the check.
 - Passwords and recovery codes are stored only as salted scrypt hashes, and sign-in tokens only as hashes. Repeated failed sign-ins are slowed down.
 - Photos and results are **not encrypted on disk**, and the server speaks plain HTTP, so passwords and photos can be read by others on an untrusted network. Use it on a network you trust, or put it behind HTTPS.
 - 3D recordings and models are kept separately by `recon3d`, and aren't removed when someone deletes their history or account.
-- Questions are answered from `genai/rag/`'s references. If `LLM_PROVIDER` is set in the repo's `.env`, that service writes the wording, and receives the question with NRIC and phone numbers removed.
+- **Ask AI** opens a right-side chat panel. On a result page it includes that screening label. Add `SMILECHECK_AI_KEY=your-key` to the repository root `.env` (beside `.env.example`, not in the Expo folder), then restart the Python server. This selects `qwen3.8-flash-next-uncensored-radiance` with medium reasoning effort at `http://192.168.1.148:8080/v1/chat/completions`. Use only on a trusted LAN: HTTP is unencrypted. With this key, every nonempty message goes to Qwen after identifier redaction. The system prompt guides dental scope, citations and emergency advice; replies are not independently screened and can be wrong or delayed. Without this key the existing `LLM_PROVIDER` configuration applies. Missing or unusable AI replies fall back to labelled reference excerpts where available.
+- The server checks the question and up to four previous exchanges for personal identifiers before sending them with the condition label and retrieved references. No photos are sent to chat. Clearing, switching screening contexts, signing out or reloading discards the in-memory conversation.
 
 ## Network access
 
@@ -145,9 +150,10 @@ Every setting from the web prototype also works here: `PROTO_CLASSIFIER`, `PROTO
 | File | What it holds |
 | --- | --- |
 | `server.py` | Serves `dist/` and `prototype/Daniel/server.py`'s API on the LAN, and checks sign-in |
+| `live.py` | Runs `server.py` while developing, and picks up edits without a restart |
 | `accounts.py`, `history.py`, `guidance.py` | Accounts, saved screenings, and cost estimates and questions |
 | `run.bat` | Double-click to run `run.ps1` in web mode (Windows) |
-| `run.ps1` | One command for all modes: `.\run.ps1 [web&#124;dev&#124;phone]`, sets up, builds, serves and opens the page (Windows) |
+| `run.ps1` | One command for all modes: `.\run.ps1 [dev&#124;phone&#124;web]`, sets up, builds, serves and opens the page (Windows) |
 | `src/app/` | One file per page (Expo Router). `(auth)/` is for signed-out visitors, `(app)/` for signed-in ones. |
 | `src/state/` | The server connection, the signed-in user, and the screening in progress and saved ones |
 | `src/screening.ts` | `predict()` and `fromModel()`: the client side of a screening, ported from `js/app.js` |

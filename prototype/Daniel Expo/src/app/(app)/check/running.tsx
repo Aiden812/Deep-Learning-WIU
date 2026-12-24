@@ -5,12 +5,14 @@ import { View } from "react-native";
 import { ProgressBar, ScanFrame } from "../../../components/ResultParts";
 import { BackNext, Page, Steps } from "../../../components/Shell";
 import { T } from "../../../components/ui";
+import { useAuth } from "../../../state/auth";
 import { useScreenings } from "../../../state/screenings";
 import { C } from "../../../theme";
 
 export default function Running() {
   const router = useRouter();
-  const { media, consent, run, startOver } = useScreenings();
+  const consent = !!useAuth().user?.consent?.check;
+  const { media, run, startOver } = useScreenings();
   const [progress, setProgress] = useState<{ done: number; total: number | null }>({ done: 0, total: null });
   const started = useRef(false);
   const abort = useRef<AbortController | null>(null);
@@ -25,7 +27,7 @@ export default function Running() {
       if (ctrl.signal.aborted) return;
       if (!id) return router.replace("/check/retake");
       router.replace(`/result/${id}`);
-      startOver(); // the next check begins with nothing added and consent off
+      startOver(); // the next check begins with nothing added
     }, () => { /* cancelled */ });
   }, []);
   useEffect(() => () => abort.current?.abort(), []); // leaving the page cancels the check

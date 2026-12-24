@@ -88,7 +88,7 @@ export async function api<T = any>(method: "GET" | "POST" | "PATCH" | "DELETE", 
   const r = await send(path, {
     method,
     ...(form ? { body: body as FormData } : body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
-  });
+  }, path === "/api/ask" ? 105000 : undefined);
   try { return await r.json(); } catch { throw new ApiError("The server sent an answer we couldn't read.", r.status); }
 }
 

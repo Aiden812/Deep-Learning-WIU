@@ -68,13 +68,14 @@ def _clean_photo(data: bytes) -> bytes:
 
 
 @router.post("/history")
-def save(request: Request, record: str = Form(...), client_id: str = Form(...), consent: str = Form(""),
+def save(request: Request, record: str = Form(...), client_id: str = Form(...), save_once: str = Form(""),
          photo: UploadFile | None = File(None), photo_data: str = Form("")):
     """The photo comes as a file (photo) or, when the app only has the server's own preview of it,
-    as a data: URL (photo_data)."""
+    as a data: URL (photo_data). save_once is sent when someone taps Save on one result, which is
+    enough for that result even if they don't save every result."""
     user = current_user(request)
-    if consent != "yes":
-        raise HTTPException(400, "Saving a screening needs consent.")
+    if save_once != "yes" and not accounts.consent_of(user["id"])["history"]:
+        raise HTTPException(403, "Saving to history is turned off.")
     if not _CLIENT_ID.match(client_id):
         raise HTTPException(400, "Bad client_id.")
     if len(record) > MAX_RECORD:
@@ -216,6 +217,8 @@ def download_export(ticket: str):
                 z.write(path, item["photo"])
             screenings.append(item)
         profile = accounts.public(user) | {"created_at": iso(user["created_at"])}
-        z.writestr("smilecheck.json", json.dumps({"account": profile, "screenings": screenings}, indent=2, ensure_ascii=False))
+        choices = [{"kind": c["kind"], "agreed": bool(c["granted"]), "wording": c["version"], "at": iso(c["created_at"])}
+                   for c in accounts.consent_log(user_id)]
+        z.writestr("smilecheck.json", json.dumps({"account": profile, "consents": choices, "screenings": screenings}, indent=2, ensure_ascii=False))
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="smilecheck-data.zip"', "Cache-Control": "no-store"})

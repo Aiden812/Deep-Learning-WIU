@@ -1,12 +1,16 @@
 /* Building blocks matching prototype/Daniel/css/styles.css (.card, .btn, .chip, .switch, ...). */
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import {
-  Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions,
+  AccessibilityInfo, Animated, Easing, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions,
   type StyleProp, type TextProps, type TextStyle, type ViewStyle,
 } from "react-native";
 import { SvgXml } from "react-native-svg";
 import { Icon, type IconName } from "../icons";
 import { BP, C, FONT, R, SHADOW, type Weight } from "../theme";
+
+export const isWeb = Platform.OS === "web";
+/* Web only: hover and press ease instead of snapping. */
+export const EASED = { transitionProperty: "background-color, box-shadow, transform", transitionDuration: "180ms" } as object;
 
 /* ---------- Layout breakpoints ---------- */
 export type Layout = { width: number; wide: boolean; narrow: boolean };
@@ -52,7 +56,7 @@ export function Btn({ label, icon, onPress, variant = "dark", size = "md", block
       accessibilityState={{ disabled: !!disabled }}
       onPress={disabled ? undefined : press}
       style={({ pressed, hovered }: any) => [
-        s.btn, { paddingVertical: pad[0], paddingHorizontal: pad[1], backgroundColor: v.bg },
+        s.btn, isWeb && EASED, { paddingVertical: pad[0], paddingHorizontal: pad[1], backgroundColor: v.bg },
         v.shadow && { boxShadow: pressed ? SHADOW.insetSm : v.shadow },
         hovered && !disabled && v.hover && { backgroundColor: v.hover },
         pressed && !disabled && { transform: [{ scale: 0.98 }] },
@@ -98,12 +102,31 @@ export function Dot({ color, size = 10 }: { color: string; size?: number }) {
 }
 
 /* ---------- Switch (the consent toggle) ---------- */
+/* The knob stretches as it slides and settles with a small bounce, while the track changes colour. */
 export function Switch({ on, nudged }: { on: boolean; nudged?: boolean }) {
+  const t = useRef(new Animated.Value(on ? 1 : 0)).current;
+  const still = useRef(false); // the device asks for reduced motion
+  const shown = useRef(on);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then((v) => { still.current = v; }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (shown.current === on) return;
+    shown.current = on;
+    const toValue = on ? 1 : 0;
+    if (still.current) return t.setValue(toValue);
+    const move = Animated.timing(t, { toValue, duration: 280, easing: Easing.bezier(0.3, 1.35, 0.5, 1), useNativeDriver: false });
+    move.start();
+    return () => move.stop();
+  }, [on, t]);
   return (
-    <View style={[s.switch, { backgroundColor: on ? C.u1 : C.surface2 },
+    <Animated.View style={[s.switch, { backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [C.surface2, C.u1], extrapolate: "clamp" }) },
       { boxShadow: nudged ? `0 0 0 4px ${C.u3}, ${SHADOW.insetSm}` : SHADOW.insetSm }]}>
-      <View style={[s.knob, { transform: [{ translateX: on ? 22 : 0 }] }]} />
-    </View>
+      <Animated.View style={[s.knob, {
+        width: t.interpolate({ inputRange: [0, 0.5, 1], outputRange: [22, 29, 22] }),
+        transform: [{ translateX: t.interpolate({ inputRange: [0, 1], outputRange: [0, 22] }) }],
+      }]} />
+    </Animated.View>
   );
 }
 
@@ -115,8 +138,6 @@ export function Art({ xml, style }: { xml: string; style?: StyleProp<ViewStyle> 
     </View>
   );
 }
-
-export const isWeb = Platform.OS === "web";
 
 const s = StyleSheet.create({
   card: { backgroundColor: C.surface, borderRadius: R.lg, boxShadow: SHADOW.raise },

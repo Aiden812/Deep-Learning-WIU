@@ -1,18 +1,19 @@
 import { useRouter } from "expo-router";
 import { useEffect } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Message, Row } from "../../../components/forms";
 import { SavedCard } from "../../../components/SavedCard";
 import { HeroArt, Page, SafetyLine } from "../../../components/Shell";
-import { Btn, Card, CardTitle, Dot, T } from "../../../components/ui";
-import { CLASS_ORDER, CONDITIONS } from "../../../data";
+import { Btn, Card, T } from "../../../components/ui";
 import { isCondition } from "../../../screening";
 import { useAuth } from "../../../state/auth";
 import { useScreenings } from "../../../state/screenings";
 import { takeDemoParam, useServer } from "../../../state/server";
+import { useChat } from "../../../state/chat";
 import { C, R } from "../../../theme";
 
 export default function Home() {
+  const chat = useChat();
   const router = useRouter();
   const { user } = useAuth();
   const { status, meta } = useServer();
@@ -52,23 +53,11 @@ export default function Home() {
             </View>
             <Card style={[{ padding: 10 }, layout.wide && { flex: 1 }]}>
               <Row icon="map-pin" title="Find a clinic" text="CHAS clinics, polyclinics and specialists" onPress={() => router.navigate("/clinics")} />
-              {meta?.features?.ask && <Row icon="question" title="Ask a question" text="About teeth, treatment and costs" onPress={() => router.push("/ask")} />}
+              {meta?.features?.ask && <Row icon="sparkles" title="Ask SmileCheck AI" text="Chat about teeth, treatment and costs" onPress={() => chat?.({})} />}
               {meta?.recon && <Row icon="box" title="Build a 3D view" text="From a slow, guided video" onPress={() => router.push("/scan")} />}
             </Card>
           </View>
 
-          <Card narrow={layout.narrow}>
-            <CardTitle>See a sample result</CardTitle>
-            <T color={C.ink2} style={{ marginTop: -8, marginBottom: 14 }}>These are made up, and aren't saved to your history.</T>
-            <View style={s.samples}>
-              {CLASS_ORDER.map((k) => (
-                <Pressable key={k} onPress={() => router.push(`/result/sample-${k}`)} accessibilityRole="button" accessibilityLabel={`Sample: ${CONDITIONS[k].name}`}
-                  style={({ hovered, pressed }: any) => [s.sample, (hovered || pressed) && { backgroundColor: C.peach }]}>
-                  <Dot color={CONDITIONS[k].color} /><T w={500} size={15}>{CONDITIONS[k].name}</T>
-                </Pressable>
-              ))}
-            </View>
-          </Card>
           <SafetyLine />
         </>
       )}
@@ -78,6 +67,4 @@ export default function Home() {
 
 const s = StyleSheet.create({
   hero: { backgroundColor: C.dark, borderRadius: R.lg, overflow: "hidden", gap: 20 },
-  samples: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  sample: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: C.surface2 },
 });

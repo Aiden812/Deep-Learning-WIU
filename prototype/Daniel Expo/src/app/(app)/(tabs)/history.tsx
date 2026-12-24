@@ -6,6 +6,7 @@ import { SavedCard } from "../../../components/SavedCard";
 import { BackNext, Page } from "../../../components/Shell";
 import { Btn, Chip, T } from "../../../components/ui";
 import { CONDITIONS, type ConditionKey } from "../../../data";
+import { useAuth } from "../../../state/auth";
 import { useScreenings } from "../../../state/screenings";
 import { C } from "../../../theme";
 
@@ -14,6 +15,7 @@ const PAGE = 20;
 export default function History() {
   const router = useRouter();
   const { saved, error, reload, startOver } = useScreenings();
+  const keep = !!useAuth().user?.consent?.history;
   const [filter, setFilter] = useState<ConditionKey | "all">("all");
   const [picked, setPicked] = useState<string[] | null>(null); // null when not choosing two to compare
   const [limit, setLimit] = useState(PAGE);
@@ -35,7 +37,7 @@ export default function History() {
           {error && <Message tone="error" action={<Btn label="Try again" icon="refresh" variant="soft" size="sm" onPress={reload} />}>{saved ? `Couldn't refresh your history. ${error}` : error}</Message>}
           {!saved && !error && <Loading label="Loading your history…" />}
           {saved?.length === 0 && (
-            <Empty icon="history" title="No screenings yet" text="Every check you do is saved here with its date, result and photo."
+            <Empty icon="history" title="No screenings yet" text={keep ? "Every check you do is saved here with its date, result and photo." : "Results are saved only if you choose to. You can change that in Account, under Your permissions."}
               action={<Btn label="Start a check" icon="camera" onPress={() => { startOver(); router.push("/check"); }} />} />
           )}
           {kinds.length > 1 && (

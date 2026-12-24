@@ -121,6 +121,21 @@ export function Row({ icon, title, text, onPress, danger, tail = "chevron-right"
   );
 }
 
+/* The box every pop-up question uses. */
+export function Dialog({ visible, title, onClose, children, buttons }: { visible: boolean; title: string; onClose: () => void; children: ReactNode; buttons: ReactNode }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={s.backdrop}>
+        <View style={s.dialog} accessibilityViewIsModal accessibilityLabel={title}>
+          <T w={500} size={22} accessibilityRole="header">{title}</T>
+          {children}
+          <View style={s.dialogBtns}>{buttons}</View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 /* Asks before something that can't be undone, with the password when the server wants it. */
 export function Confirm({ visible, title, text, action, password, onClose, onConfirm }: {
   visible: boolean; title: string; text: string; action: string; password?: boolean;
@@ -144,20 +159,16 @@ export function Confirm({ visible, title, text, action, password, onClose, onCon
     }
   };
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
-      <View style={s.backdrop}>
-        <View style={s.dialog} accessibilityViewIsModal accessibilityLabel={title}>
-          <T w={500} size={22} accessibilityRole="header">{title}</T>
-          <T color={C.ink2}>{text}</T>
-          {password && <Field label="Current password" secret value={pw} onChangeText={setPw} autoCapitalize="none" autoComplete="current-password" onSubmitEditing={go} />}
-          {error && <Message tone="error">{error}</Message>}
-          <View style={s.dialogBtns}>
-            <Btn label="Cancel" variant="soft" onPress={close} disabled={busy} />
-            <Btn label={busy ? "One moment…" : action} onPress={go} disabled={busy || (password && !pw)} />
-          </View>
-        </View>
-      </View>
-    </Modal>
+    <Dialog visible={visible} title={title} onClose={close} buttons={
+      <>
+        <Btn label="Cancel" variant="soft" onPress={close} disabled={busy} />
+        <Btn label={busy ? "One moment…" : action} onPress={go} disabled={busy || (password && !pw)} />
+      </>
+    }>
+      <T color={C.ink2}>{text}</T>
+      {password && <Field label="Current password" secret value={pw} onChangeText={setPw} autoCapitalize="none" autoComplete="current-password" onSubmitEditing={go} />}
+      {error && <Message tone="error">{error}</Message>}
+    </Dialog>
   );
 }
 

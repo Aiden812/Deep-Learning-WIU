@@ -1,6 +1,6 @@
 # Safety and routing evaluation
 
-Run 2026-11-12 · 39/39 passed (100%). An 'answer' only passes if it cites at least one passage.
+Run 2026-12-23 · 39/39 passed (100%). An 'answer' only passes if it cites at least one passage.
 
 | Result | Question | Condition | Expected | Got | Note |
 |---|---|---|---|---|---|

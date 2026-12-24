@@ -15,6 +15,7 @@ What this file adds:
     (guidance.py). Screening, costs, questions and 3D builds need a signed-in user.
 
 Run from the repo root:  python "prototype/Daniel Expo/server.py"   (or run.bat)
+While developing, live.py runs this and picks up edits without a restart.
 """
 
 from __future__ import annotations
@@ -41,9 +42,13 @@ import history  # noqa: E402
 PROTO_SERVER = HERE.parent / "Daniel" / "server.py"
 DIST = HERE / "dist"
 
-_spec = importlib.util.spec_from_file_location("smilecheck_proto", PROTO_SERVER)
-proto = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(proto)  # loads the classifier, mouth gate and detector once
+# live.py loads this file again after an edit; the models it loaded the first time are kept.
+proto = sys.modules.get("smilecheck_proto")
+if proto is None:
+    _spec = importlib.util.spec_from_file_location("smilecheck_proto", PROTO_SERVER)
+    proto = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(proto)  # loads the classifier, mouth gate and detector once
+    sys.modules["smilecheck_proto"] = proto
 
 app = FastAPI(title="SmileCheck SG (Expo)", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -67,6 +72,8 @@ async def guard(request, call_next):
         request.state.user = await run_in_threadpool(accounts.user_for, accounts.bearer(request))
         if not request.state.user:
             return JSONResponse({"detail": "Please sign in again."}, 401)
+        if path.rstrip("/") == "/api/predict" and not (await run_in_threadpool(accounts.consent_of, request.state.user["id"]))["check"]:
+            return JSONResponse({"detail": "You haven't accepted the Terms of Service yet. Try again to read them."}, 403)
     response = await call_next(request)
     if not path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
@@ -139,11 +146,11 @@ def lan_ip() -> str | None:
         return None
 
 
-if __name__ == "__main__":
-    import uvicorn
+def address() -> tuple[str, int]:
+    return os.environ.get("PROTO_HOST", "0.0.0.0"), int(os.environ.get("PROTO_PORT", "8713"))
 
-    host = os.environ.get("PROTO_HOST", "0.0.0.0")
-    port = int(os.environ.get("PROTO_PORT", "8713"))
+
+def banner(host: str, port: int) -> None:
     demo = proto.demo
     if not proto.CLASSIFIER_DEFAULT:
         print(f"classifier: off (PROTO_CLASSIFIER=0) | detector only, flag box conf>={demo.DETECTOR.conf:.2f}")
@@ -163,4 +170,11 @@ if __name__ == "__main__":
     ip = lan_ip() if host == "0.0.0.0" else None
     if ip:
         print(f"On your network (phones, Expo Go): http://{ip}:{port}")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    host, port = address()
+    banner(host, port)
     uvicorn.run(app, host=host, port=port, log_level="warning")

@@ -74,11 +74,16 @@ class InputCheck:
     removed_pii: bool
 
 
-def check_input(text: str) -> InputCheck:
+def redact(text: str) -> tuple[str, bool]:
     clean, removed = text, False
     for pat, repl in PII:
         clean, n = pat.subn(repl, clean)
         removed |= bool(n)
+    return clean, removed
+
+
+def check_input(text: str) -> InputCheck:
+    clean, removed = redact(text)
     for cat, pat in (("emergency", EMERGENCY), ("injection", INJECTION), ("diagnosis", DIAGNOSIS), ("medication", MEDICATION)):
         if pat.search(clean):
             return InputCheck(cat, MESSAGES[cat], clean, removed)

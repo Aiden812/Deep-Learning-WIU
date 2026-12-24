@@ -1,4 +1,4 @@
-/* The screening in progress (consent, photos, running it) and the saved ones. Mounted only while
+/* The screening in progress (photos, running it) and the saved ones. Mounted only while
    someone is signed in, so signing out clears all of it. */
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, fetchPhoto } from "../api";
@@ -10,25 +10,26 @@ import {
   demoResult, fromRecord, isCondition, labelled, predict, savedPhotoPart, toRecord,
   type Labelled, type MediaItem, type Result, type Unclear,
 } from "../screening";
+import { useAuth } from "./auth";
 import { useServer } from "./server";
 
 export type Saved = { id: string; created_at: number; condition: ConditionKey; has_photo: boolean; record: any };
 export type NewMedia = Omit<MediaItem, "id" | "thumb">;
-/* A result made in this visit. `savedId` is empty until the server has stored it. */
+/* A result made in this visit. `savedId` is empty until the server has stored it, which it only
+   does if the user saves their results or asks for this one to be saved. */
 type Fresh = { result: Result; clientId: string; savedId: string | null; error: string | null };
 
 type Screenings = {
-  consent: boolean;
-  setConsent: (on: boolean) => void;
   media: Labelled[];
   addMedia: (items: NewMedia[]) => Promise<void>;
   removeMedia: (id: number) => void;
   startOver: () => void;
   unclear: Unclear | null;
-  /* Runs the screening and saves it. Gives the result page's id, or null if nothing could be checked. */
+  /* Runs the screening, and saves it if the user keeps a history. Gives the result page's id, or null if nothing could be checked. */
   run: (onProgress: (done: number, total: number | null) => void, signal: AbortSignal) => Promise<string | null>;
   fresh: Record<string, Fresh>;
-  retrySave: (id: string) => Promise<void>;
+  /* Saves one result because the user asked to. */
+  saveOne: (id: string) => Promise<void>;
   /* The video of the latest flagged screening, which a 3D build can reuse. */
   lastVideo: VideoMedia | null;
 
@@ -48,9 +49,10 @@ const revoke = (m: { uri: string }) => { if (isWeb && m.uri.startsWith("blob:"))
 
 export function ScreeningsProvider({ children }: { children: ReactNode }) {
   const { classifier } = useServer();
+  const { user, refresh } = useAuth();
+  const keep = !!user?.consent?.history;
 
   /* ---------------- The one in progress ---------------- */
-  const [consent, setConsent] = useState(false);
   const [items, setItems] = useState<MediaItem[]>([]);
   const [unclear, setUnclear] = useState<Unclear | null>(null);
   const [fresh, setFresh] = useState<Record<string, Fresh>>({});
@@ -76,7 +78,6 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
   const startOver = useCallback(() => {
     setItems([]);
     setUnclear(null);
-    setConsent(false);
   }, []);
 
   /* ---------------- Saved ones ---------------- */
@@ -106,13 +107,13 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Gives the id its page lives at: the saved one, so a refresh finds it again, else a temporary one.
-  const save = useCallback(async (tempId: string, result: Result, clientId: string) => {
+  const save = useCallback(async (tempId: string, result: Result, clientId: string, once = false) => {
     let savedId: string | null = null, failure: string | null = null;
     try {
       const form = new FormData();
       form.append("record", JSON.stringify(toRecord(result)));
       form.append("client_id", clientId);
-      form.append("consent", "yes"); // this page can't be reached without it
+      if (once) form.append("save_once", "yes");
       const part = await savedPhotoPart(result);
       if (part.data) form.append("photo_data", part.data);
       else if (part.file) {
@@ -136,17 +137,22 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
     if (signal.aborted) throw new Error("Cancelled.");
     if ("unclear" in res) {
       setUnclear(res);
+      // It may have failed because consent was withdrawn on another device.
+      if (res.retry) refresh().catch(() => {});
       return null;
     }
     const clientId = newId();
     const v = res.key === "normal" ? undefined : media.find((m) => m.kind === "video");
     setLastVideo(v ? { uri: v.uri, name: v.name, mime: v.mime, file: v.file } : null);
-    return save(`new-${clientId}`, res, clientId);
-  }, [media, classifier, save]);
+    const tempId = `new-${clientId}`;
+    if (keep) return save(tempId, res, clientId);
+    setFresh((cur) => ({ ...cur, [tempId]: { result: res, clientId, savedId: null, error: null } }));
+    return tempId;
+  }, [media, classifier, save, keep, refresh]);
 
-  const retrySave = useCallback(async (id: string) => {
+  const saveOne = useCallback(async (id: string) => {
     const f = fresh[id];
-    if (f && !f.savedId) await save(id, f.result, f.clientId);
+    if (f && !f.savedId) await save(id, f.result, f.clientId, true);
   }, [fresh, save]);
 
   const remove = useCallback(async (id: string) => {
@@ -164,9 +170,9 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Screenings>(() => ({
-    consent, setConsent, media, addMedia, removeMedia, startOver, unclear, run, fresh, retrySave, lastVideo,
+    media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, lastVideo,
     saved, error, reload, remove, removeAll, photo,
-  }), [consent, media, addMedia, removeMedia, startOver, unclear, run, fresh, retrySave, lastVideo, saved, error, reload, remove, removeAll, photo]);
+  }), [media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, lastVideo, saved, error, reload, remove, removeAll, photo]);
   return <Ctx value={value}>{children}</Ctx>;
 }
 

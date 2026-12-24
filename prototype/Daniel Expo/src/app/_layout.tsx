@@ -27,6 +27,15 @@ export default function Root() {
     input[data-testid="smile-field"]:is(:autofill, :-webkit-autofill) {
       box-shadow: inset 0 0 0 1000px ${C.bg} !important;
       -webkit-text-fill-color: ${C.ink};
+    }
+    /* Scroll bars: a rounded thumb floating on whatever is behind it. Firefox has no pill, only colours;
+       setting those in Chrome or Safari would switch the pill off. */
+    ::-webkit-scrollbar { width: 14px; height: 14px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: ${C.scroll} content-box; border: 4px solid transparent; border-radius: 999px; min-height: 48px; }
+    ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: ${C.ink3}; }
+    @supports not selector(::-webkit-scrollbar) {
+      * { scrollbar-width: thin; scrollbar-color: ${C.scroll} transparent; }
     }`;
     document.head.appendChild(style);
     return () => style.remove();

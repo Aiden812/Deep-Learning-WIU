@@ -1,11 +1,15 @@
 /* The signed-in user. The token is kept in storage, so people stay signed in between visits. */
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, api, setOnExpired, setToken } from "../api";
+import { CONSENT_VERSION } from "../components/Consent";
 import { useServer } from "./server";
 import { load, store } from "./storage";
 
 export type Prefs = { residency?: "citizen" | "pr" | "foreigner"; tier?: string; age?: "under60" | "60plus" };
-export type User = { email: string; name: string; prefs: Prefs; created_at: number };
+/* `history_asked` is false until the user has answered whether to save results. */
+export type Consent = { check: boolean; check_at: number | null; history: boolean; history_asked: boolean };
+/* `consent` is missing only in a session stored before it existed, until the profile is refreshed. */
+export type User = { email: string; name: string; prefs: Prefs; created_at: number; consent?: Consent };
 type Session = { token: string; user: User };
 type Reply = Session & { recovery_code?: string };
 
@@ -16,6 +20,7 @@ type Auth = {
   recoveryCode: string | null;
   codeSaved: () => void;
   expired: boolean;
+  /* Only call it once the terms have been accepted. */
   signUp: (name: string, email: string, password: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   recover: (email: string, code: string, password: string) => Promise<void>;
@@ -23,6 +28,10 @@ type Auth = {
   /* Forgets the session here without telling the server (account deleted, server changed). */
   forget: () => void;
   update: (change: { name?: string; prefs?: Prefs }) => Promise<void>;
+  /* Gives or withdraws consent. Withdrawing `check` turns `history` off too. */
+  setConsent: (change: { check?: boolean; history?: boolean }) => Promise<void>;
+  /* Reads the profile again, for choices changed on another device. */
+  refresh: () => Promise<void>;
 };
 const Ctx = createContext<Auth | null>(null);
 export const useAuth = () => use(Ctx)!;
@@ -78,7 +87,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     recoveryCode,
     codeSaved: () => setRecoveryCode(null),
     expired,
-    signUp: async (name, email, password) => accept(await api("POST", "/api/auth/sign-up", { name, email, password })),
+    signUp: async (name, email, password) =>
+      accept(await api("POST", "/api/auth/sign-up", { name, email, password, terms: CONSENT_VERSION })),
     signIn: async (email, password) => accept(await api("POST", "/api/auth/sign-in", { email, password })),
     recover: async (email, code, password) => accept(await api("POST", "/api/auth/recover", { email, code, password })),
     signOut: async () => {
@@ -92,6 +102,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       const user = await api<User>("PATCH", "/api/me", change);
       apply({ token: session.token, user });
+    },
+    setConsent: async (change) => {
+      if (!session) return;
+      const user = await api<User>("POST", "/api/me/consent", { ...change, version: CONSENT_VERSION });
+      apply({ token: session.token, user });
+    },
+    refresh: async () => {
+      if (!session) return;
+      const { token } = session;
+      const user = await api<User>("GET", "/api/me");
+      setSession((cur) => (cur?.token === token ? { token, user } : cur));
     },
   }), [ready, session, recoveryCode, expired, accept, apply]);
   return <Ctx value={value}>{children}</Ctx>;
