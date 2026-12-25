@@ -8,7 +8,7 @@ import { ReconSteps } from './ReconSteps';
 export type ReconSectionProps = { apiBase: string; video: VideoMedia };
 const NAMES: Record<ReconMode, { label: string; hint: string }> = {
   fast: { label: 'Fast', hint: 'A full model with findings placed on it, usually in under a minute.' },
-  detailed: { label: 'Detailed', hint: 'The same with a little more of the fine shape. Takes 2 to 6 minutes.' },
+  detailed: { label: 'Detailed', hint: 'The same with a little more of the fine shape. Takes 2 to 5 minutes.' },
   preview: { label: 'Preview', hint: 'A view made of 3D points. No surface or marked findings.' },
 };
 type Phase = 'choose' | 'upload' | 'work' | 'offline' | 'failed' | 'done';

@@ -7,9 +7,9 @@ import { T } from "./ui";
 
 const METHODS: { key: Method; label: string; time: string }[] = [
   { key: "fast", label: "Fast", time: "Under a minute" },
-  { key: "detailed", label: "Detailed", time: "2 to 6 minutes" },
+  { key: "detailed", label: "Detailed", time: "2 to 5 minutes" },
 ];
-export const buildTime = (m: Method) => (m === "fast" ? "This usually takes under a minute." : "This usually takes 2 to 6 minutes.");
+export const buildTime = (m: Method) => (m === "fast" ? "This usually takes under a minute." : "This usually takes 2 to 5 minutes.");
 
 export function BuildMethod({ value, onChange, ready = [], disabled = false }: {
   value: Method; onChange: (m: Method) => void; ready?: Method[]; disabled?: boolean;

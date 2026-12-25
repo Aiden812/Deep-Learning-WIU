@@ -77,7 +77,7 @@ highlights and glossy teeth have no texture to track. The two paths:
 
 ## The surface pipeline (default)
 
-extract → detect → poses → surface → lift, about 2 to 6 minutes on an RTX 5070 Ti. This is the
+extract → detect → poses → surface → lift, about 2 to 5 minutes on an RTX 5070 Ti. This is the
 **detailed** build; see below for the fast one.
 
 1. **Only the person counts.** `tools/subject_mask.py` outlines the head in every frame. The
@@ -108,7 +108,7 @@ Knobs: `RECON_SURFACE=1`, `RECON_DA3_MODEL`, `RECON_DEPTH_VIEWS=36`, `RECON_DEPT
 
 ## The fast build
 
-The same steps in about 40 to 45 seconds on an RTX 5070 Ti and Ryzen 7 9700X. The app has a
+The same steps in 38 to 53 seconds on an RTX 5070 Ti and Ryzen 7 9700X, with other programs running. The app has a
 Fast / Detailed switch and starts on Fast. What makes it quicker:
 
 - One process (`stage_fast.py`) does everything but the detector, which runs next to it. The depth
