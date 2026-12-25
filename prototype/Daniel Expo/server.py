@@ -42,6 +42,10 @@ import history  # noqa: E402
 PROTO_SERVER = HERE.parent / "Daniel" / "server.py"
 DIST = HERE / "dist"
 
+# 3D views are on wherever recon3d is installed (its own environment exists). RECON=0 turns them off.
+if (HERE.parents[1] / "recon3d" / ".venv").is_dir():
+    os.environ.setdefault("RECON", "1")
+
 # live.py loads this file again after an edit; the models it loaded the first time are kept.
 proto = sys.modules.get("smilecheck_proto")
 if proto is None:
@@ -99,7 +103,7 @@ app.include_router(accounts.router)
 app.include_router(history.router)
 app.include_router(guidance.router)
 
-# 3D reconstruction (RECON=1 in the environment): the same recon3d endpoints the screening
+# 3D reconstruction (see RECON above): the same recon3d endpoints the screening
 # server exposes, mounted on this app too. proto.meta already reports it under "recon".
 RECON_META = getattr(proto, "RECON_META", None)
 if RECON_META:

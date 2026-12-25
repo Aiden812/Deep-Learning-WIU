@@ -44,7 +44,7 @@ Jobs also run headless: `python -m recon3d.tools.run_job <video.mp4> [--arkit <r
 `mode=preview|detailed`; legacy `fast` remains detailed with 15,000 iterations.
 Outputs stay under `data/recon/<job>/`: preview uses `out/points.ply`, detailed uses
 `out/model.ply`; both publish `out/result.json`, metrics and stage logs. The viewer is
-`http://<pc>:8713/recon-assets/<job>/viewer`.
+`http://<pc>:8713/recon-assets/<job>/viewer`. It opens on the cleaned surface mesh; add `?mode=splat` for the splats.
 
 Optional VGGT (feed-forward cameras/point-maps for clips too blurry for COLMAP — still
 experimental here): `git clone --depth 1 https://github.com/facebookresearch/vggt recon3d/vendor/vggt`
@@ -95,6 +95,7 @@ Env knobs (defaults in `recon3d/config.py`): `RECON_PY`, `RECON_MAX_VIEWS=200`,
 `RECON_ITERS=30000`, `RECON_REG_MIN=0.6`, `RECON_TRAINER`, `RECON_SPIRULA` / `RECON_BRUSH`
 (path to the trainer binary), `RECON_SPIRULA_PRESET=meshing`, `RECON_SPIRULA_PRIMITIVE=2dgs`,
 `RECON_GEOMETRY=1`, `RECON_MESH=1`, `RECON_MASK=0`, `RECON_SURF_TOL_SCALE=3.0`,
+`RECON_MOUTH_PAD=1` (how much of the face around the mouth is kept; larger keeps more), `RECON_MOUTH_ONLY=1` (0 keeps everything),
 `RECON_TIMEOUT=18000` (a 30k-iteration meshing train takes ~60–90 min),
 `RECON_BOX_MAX_MM=15`, `RECON_PORT=8714` (standalone service).
 Spirula stores downloaded models + license state under `%LOCALAPPDATA%\spirula-studio`;

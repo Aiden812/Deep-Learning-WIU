@@ -1,5 +1,5 @@
-/* Optional 3D view: record a guided scan (or reuse the video just checked), then choose a build. */
-import { useLocalSearchParams, useRouter } from "expo-router";
+/* Optional 3D view: record a guided scan, then choose a build. Videos that are checked get theirs on the result page. */
+import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Message } from "../../components/forms";
@@ -9,21 +9,17 @@ import { Press } from "../../components/motion";
 import { Page } from "../../components/Shell";
 import { Btn, Card, Switch, T, isWeb } from "../../components/ui";
 import type { VideoMedia } from "../../recon";
-import { useScreenings } from "../../state/screenings";
 import { useServer } from "../../state/server";
 import { C } from "../../theme";
 
 export default function Scan() {
   const router = useRouter();
-  const { from } = useLocalSearchParams<{ from?: string }>();
   const { base, meta } = useServer();
-  const { lastVideo } = useScreenings();
   const [consent, setConsent] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [recorded, setRecorded] = useState<VideoMedia | null>(null);
-  useEffect(() => () => { if (isWeb && recorded?.uri.startsWith("blob:")) URL.revokeObjectURL(recorded.uri); }, [recorded]);
+  const [video, setVideo] = useState<VideoMedia | null>(null);
+  useEffect(() => () => { if (isWeb && video?.uri.startsWith("blob:")) URL.revokeObjectURL(video.uri); }, [video]);
 
-  const video = recorded ?? (from === "check" ? lastVideo : null);
   return (
     <>
       <Page title="3D view" width={860} back={() => (router.canGoBack() ? router.back() : router.replace("/"))}
@@ -46,7 +42,7 @@ export default function Scan() {
           </>
         ))}
       </Page>
-      {recording && <GuidedCapture onCancel={() => setRecording(false)} onComplete={(v) => { setRecorded(v); setRecording(false); }} />}
+      {recording && <GuidedCapture onCancel={() => setRecording(false)} onComplete={(v) => { setVideo(v); setRecording(false); }} />}
     </>
   );
 }

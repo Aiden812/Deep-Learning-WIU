@@ -42,7 +42,7 @@ PREFS = {
 
 # Which terms people accepted. Change it here and in src/components/Consent.tsx whenever
 # src/app/terms.tsx changes what is collected or why: everyone is asked again before their next check.
-CONSENT_VERSION = "2026-12-24"
+CONSENT_VERSION = "2026-12-25"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (

@@ -207,4 +207,5 @@ def attach(app) -> dict:
     if config.VIEWER_DIR.is_dir():
         app.mount("/recon-static", _NoCacheStatic(directory=config.VIEWER_DIR), name="recon-static")
     config.JOBS_ROOT.mkdir(parents=True, exist_ok=True)
+    orchestrator.fail_interrupted()
     return {"recon": True, "trainer": config.TRAINER, "max_views": config.MAX_VIEWS}

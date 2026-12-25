@@ -21,7 +21,7 @@ People sign in, are guided through a check one page at a time, and keep a histor
 | 7 Get it checked | Clinics and home care |
 | History, Compare | Saved results; two of them side by side |
 | Smiley (AI chat, on every signed-in page) | Answers with sources, from `genai/rag/` |
-| 3D view | Guided recording and 3D builds, when the server runs with `RECON=1` |
+| 3D view | Guided recording and 3D builds, on servers with `recon3d` installed. Videos you check get one automatically |
 | Account | Permissions (saving results, photo checks), terms, profile, password, recovery code, data download, deletion, server address |
 
 ## Run it
@@ -78,17 +78,18 @@ To bake a server address into a build, set `EXPO_PUBLIC_API_URL` (for example `E
 
 ## Guided scan recording (Android + web)
 
-Enable reconstruction on the server before starting it:
+3D views are on when `recon3d/.venv` exists (see `recon3d/README.md`); set `RECON=0` to turn them off.
+
+**Every video that is checked is also built into a gaussian splat model**, whatever the result. The result page shows the progress and then the model. The build continues if you leave the page, and one saved to history opens again from the same device. Videos are built one at a time. Restarting the server stops a build in progress. A guided scan is separate:
 
 ```powershell
-$env:RECON = "1"
 .\run.cmd web -Rebuild   # website
 # or: .\run.cmd phone   # native Android / Expo Go
 ```
 
 Stop an older server first; the launcher reuses an already answering server. Then:
 
-1. Sign in, choose **Build a 3D view** on Home, turn on the switch, and select **Record a guided scan**. No flagged 2D result is required. After a check that used a video, **Build a 3D view** on the result page can reuse that video.
+1. Sign in, choose **Build a 3D view** on Home, turn on the switch, and select **Record a guided scan**. No flagged 2D result is required.
 2. Enable the rear camera. Keep the teeth sharp and the mouth still. Move the phone slowly along a short arc, rather than only rotating it in place. A helper can operate the rear camera if you cannot see the screen yourself.
 3. Record **8–45 seconds**. Follow front, left, right, upper and lower instructions. Hold for two seconds, then manually **Mark** each angle. Nothing is marked automatically. A motion warning means slow down; it does not mean the app has tracked a 3D camera pose.
 4. Finish, review the clip, then **Use recording**. The camera is released on review. Missing angles are called out, but you can continue or record again.
@@ -116,10 +117,10 @@ Accounts and history live on the server, in `prototype/Daniel Expo/userdata/` (i
 
 - Consent is given **at sign-up** and stored as a dated log (`consents` table). Accepting the Terms of Service covers having photos checked (required for `/api/predict`); saving results is a separate choice, asked in a pop-up after the first sign-in (off until they say yes). Accounts that haven't accepted the current terms are asked on Get ready. Either can be withdrawn under **Account > Your permissions**. The user can also save a single result from its page.
 - If you change what is collected or why, update `src/app/terms.tsx`, and `CONSENT_VERSION` in both `src/components/Consent.tsx` and `accounts.py`. Everyone is then asked again.
-- A saved screening keeps its result and **one** photo, resized to 1280 px with its metadata removed. Other photos and full videos are deleted after the check.
+- A saved screening keeps its result and **one** photo, resized to 1280 px with its metadata removed. Other photos are deleted after the check, and so are videos when 3D views are off.
 - Passwords and recovery codes are stored only as salted scrypt hashes, and sign-in tokens only as hashes. Repeated failed sign-ins are slowed down.
 - Photos and results are **not encrypted on disk**, and the server speaks plain HTTP, so passwords and photos can be read by others on an untrusted network. Use it on a network you trust, or put it behind HTTPS.
-- 3D recordings and models are kept separately by `recon3d`, and aren't removed when someone deletes their history or account.
+- Videos made into 3D views, and their models, are kept separately by `recon3d` (the newest 20 builds), and aren't removed when someone deletes their history or account.
 - **Smiley**, the AI chat, opens in a right-side panel from the button at the bottom right of every signed-in page. On a result page it includes that screening label. Add `SMILECHECK_AI_KEY=your-key` to the repository root `.env` (beside `.env.example`, not in the Expo folder), then restart the Python server. This selects `qwen3.8-flash-next-uncensored-radiance` with medium reasoning effort at `http://192.168.1.148:8080/v1/chat/completions`. Use only on a trusted LAN: HTTP is unencrypted. With this key, every nonempty message goes to Qwen after identifier redaction. The system prompt guides dental scope, citations and emergency advice; replies are not independently screened and can be wrong or delayed. Without this key the existing `LLM_PROVIDER` configuration applies. Missing or unusable AI replies fall back to labelled reference excerpts where available.
 - The server checks the question and up to four previous exchanges for personal identifiers before sending them with the condition label and retrieved references. No photos are sent to chat. Clearing, switching screening contexts, signing out or reloading discards the in-memory conversation.
 

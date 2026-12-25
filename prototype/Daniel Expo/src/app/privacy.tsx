@@ -7,9 +7,9 @@ import { C } from "../theme";
 
 const DATA: [IconName, string, string][] = [
   ["history", "What we save", "Only if you choose to save your results: the date, the result and the one photo shown with it. We also keep a record of what you agreed to and when. The photo is made smaller and its location data is removed."],
-  ["trash-2", "What we don't save", "Your other photos and full videos are deleted from the server once the check is done. Chat stays in memory until you clear it, switch topics, sign out or reload. Your location is only used on your device."],
+  ["trash-2", "What we don't save", "Your other photos are deleted from the server once the check is done. So are videos, unless they are made into a 3D view. Chat stays in memory until you clear it, switch topics, sign out or reload. Your location is only used on your device."],
   ["shield-check", "Who can see it", "Only you can open your history in the app. Whoever runs this server can reach the files on it, and they aren't encrypted there."],
-  ["box", "3D builds", "If you choose to build a 3D view, the server keeps that recording and model separately, until its own clean-up removes them. Deleting your history or account doesn't remove them."],
+  ["box", "3D views", "If this server makes 3D views, each video you check is turned into one, and so is a guided scan if you choose to build it. The server keeps the video and model separately, until its own clean-up removes them. Deleting your history or account doesn't remove them."],
   ["send", "Smiley's answers", "Smiley is an AI chat. If this server uses an AI service, your question and up to four previous exchanges go to it with the condition's name and our reference text. Details such as NRIC and phone numbers are taken out first. Your photos are never sent."],
   ["circle-user", "Your choices", "Photo checks are part of the terms you accept when you sign up. You can stop them, or stop saving results, at any time in Account under Your permissions. You can also download your data, delete one screening, or delete everything. Your photos aren't used to train the model."],
 ];

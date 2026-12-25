@@ -7,10 +7,10 @@ import { Switch, T } from "./ui";
 
 /* Must match CONSENT_VERSION in accounts.py. Change both when src/app/terms.tsx changes what is
    collected or why, and everyone is asked again. */
-export const CONSENT_VERSION = "2026-12-24";
+export const CONSENT_VERSION = "2026-12-25";
 
 /* Shown wherever the terms are accepted, so the photo check is never only in the small print. */
-export const PHOTO_NOTICE = "Each time you do a screening, your photos and videos are sent to this app's server to be checked, then deleted.";
+export const PHOTO_NOTICE = "Each time you do a screening, your photos and videos are sent to this app's server to be checked, then deleted. If this server makes 3D views, each video is also turned into one, and the server keeps that video and its 3D model until its own clean-up removes them.";
 export const HISTORY_TEXT = "Save my results";
 export const HISTORY_HINT = "Optional. Keeps each result and one photo in your history until you delete them.";
 

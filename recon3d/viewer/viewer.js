@@ -127,7 +127,7 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
 const fit = { center: new THREE.Vector3(), radius: 0.06 };
 // the framing computed at load (ray-intersection or percentile fit) — what
 // "reset view" returns to
-const home = { center: null, radius: 0.06, dist: 0.1 };
+const home = { center: null, radius: 0.06, dist: 0.1, theta: 0.6, phi: 1.25 };
 home.set = function (c, r, d) { this.center = c.clone(); this.radius = r; this.dist = d; };
 if (metrics.bbox_center && metrics.bbox_radius) {
   fit.center.fromArray(metrics.bbox_center);
@@ -139,13 +139,29 @@ if (metrics.bbox_center && metrics.bbox_radius) {
     Math.hypot(...b.half_extents) + Math.hypot(...b.center)));
 }
 const orbit = { theta: 0.6, phi: 1.25, dist: fit.radius * 3.1, autorot: false };
+// Which way is up comes from the recording: COLMAP worlds usually have y pointing down (and can
+// be tilted), ARKit ones have it up. The orbit angles live in a frame whose +y is that direction.
+const worldUp = new THREE.Vector3(0, 1, 0), tilt = new THREE.Quaternion(), untilt = new THREE.Quaternion();
+{
+  const sum = new THREE.Vector3();
+  for (const f of (await readCameras()).frames || []) {
+    if (!f.qvec) continue;
+    const [w, x, y, z] = f.qvec;             // world->camera; image "up" is camera -y
+    sum.add(new THREE.Vector3(0, -1, 0).applyQuaternion(new THREE.Quaternion(-x, -y, -z, w)));
+  }
+  if (sum.length() > 1e-3) worldUp.copy(sum).normalize();
+  tilt.setFromUnitVectors(new THREE.Vector3(0, 1, 0), worldUp);
+  untilt.copy(tilt).invert();
+  camera.up.copy(worldUp);
+}
 function applyCam() {
-  const s = Math.sin(orbit.phi);
-  camera.position.set(
-    fit.center.x + orbit.dist * s * Math.sin(orbit.theta),
-    fit.center.y + orbit.dist * Math.cos(orbit.phi),
-    fit.center.z + orbit.dist * s * Math.cos(orbit.theta));
+  camera.position.setFromSphericalCoords(orbit.dist, orbit.phi, orbit.theta).applyQuaternion(tilt).add(fit.center);
   camera.lookAt(fit.center);
+}
+function orbitFrom(x, y, z) {      // stand on this side of the subject
+  const v = new THREE.Vector3(x, y, z).normalize().applyQuaternion(untilt);
+  orbit.theta = Math.atan2(v.x, v.z);
+  orbit.phi = Math.acos(Math.max(-1, Math.min(1, v.y)));
 }
 
 // ---------------------------------------------------------------- model (splat path)
@@ -154,7 +170,7 @@ function applyCam() {
 // ?mode=mesh never downloads a possibly huge model.ply it will not show.
 const meshProbe = preview ? Promise.resolve(false) : fetchTimeout(boot.base + 'out/mesh.glb', 8000, { method: 'HEAD' })
   .then((r) => !!r.ok).catch(() => false);
-const wantMesh = new URLSearchParams(location.search).get('mode') === 'mesh';
+const wantMesh = new URLSearchParams(location.search).get('mode') !== 'splat';
 let meshKnown = false;        // HEAD result; resolved for real in the boot block
 let splatPts = null;
 let solidFrac = 1;   // fraction of splats with alpha >= 0.15 (fog detector)
@@ -324,9 +340,8 @@ function startSplatLoad() {
             const l = Math.max(1e-6, Math.hypot(vx, vy, vz));
             mx += vx / l; my += vy / l; mz += vz / l;
           }
-          const ml = Math.max(1e-6, Math.hypot(mx, my, mz));
-          orbit.theta = Math.atan2(mx / ml, mz / ml);
-          orbit.phi = Math.acos(Math.max(-1, Math.min(1, my / ml)));
+          orbitFrom(mx, my, mz);
+          home.theta = orbit.theta; home.phi = orbit.phi;
         }
         if (!camMode) applyCam();
       }
@@ -388,7 +403,7 @@ function scheduleSort() {
 // switching back is instant. Orbit/pan/zoom, ?cam=N, boxes and labels are
 // shared with splat mode — the mesh only replaces the point cloud + fit.
 let meshMode = false, meshIntent = false;
-let meshGroup = null, meshLights = null, meshPromise = null;
+let meshGroup = null, meshPromise = null;
 const meshFit = { center: null, radius: 0.06, dist: 0.1 };
 function loadMesh() {
   if (meshPromise) return meshPromise;
@@ -408,8 +423,11 @@ function loadMesh() {
       gltf.scene.updateMatrixWorld(true);
       gltf.scene.traverse((o) => {
         if (!o.isMesh) return;
-        o.material.side = THREE.DoubleSide;   // inside-the-mouth scans show walls from both sides
-        if (!o.geometry.getAttribute('normal')) o.geometry.computeVertexNormals();
+        // Unlit: the colours come from the video, so the room's light is already in them.
+        // Both sides: inside-the-mouth scans show walls from behind too.
+        const { map, color, vertexColors } = o.material;
+        o.material.dispose();
+        o.material = new THREE.MeshBasicMaterial({ map, color, vertexColors, side: THREE.DoubleSide });
       });
       gltf.scene.visible = false;
       scene.add(gltf.scene);                  // the single merged group we toggle
@@ -518,7 +536,8 @@ async function applyMeshFit() {
           const d = best.d;
           c = [best.o.x + d.x * medL, best.o.y + d.y * medL, best.o.z + d.z * medL];
           meshViewDir = [-d.x, -d.y, -d.z];
-          meshDist = Math.min(Math.max(medL * 1.15, rad * 1.2), rad * 8);
+          // no farther than it takes to fill the view, on a phone held upright too
+          meshDist = Math.min(Math.max(medL * 1.15, rad * 1.2), camera.aspect < 1 ? rad * 3 / camera.aspect : rad * 2.5);
         } else {
           meshDist = rad * 2.5;
         }
@@ -546,23 +565,11 @@ async function applyMeshFit() {
   meshFit.center = fit.center.clone(); meshFit.radius = fit.radius; meshFit.dist = orbit.dist;
   home.set(fit.center, fit.radius, orbit.dist);
   if (meshViewDir) {   // view from the filmed side (same as splat path)
-    const ml = Math.max(1e-6, Math.hypot(...meshViewDir));
-    orbit.theta = Math.atan2(meshViewDir[0] / ml, meshViewDir[2] / ml);
-    orbit.phi = Math.acos(Math.max(-1, Math.min(1, meshViewDir[1] / ml)));
+    orbitFrom(...meshViewDir);
+    home.theta = orbit.theta; home.phi = orbit.phi;
   }
   if (!camMode) applyCam();
   buildBoxesOnce(); invalidate();
-}
-function ensureMeshLights() {
-  if (meshLights) return;
-  scene.add(camera);                // so the camera-parented light moves with the view
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x33414f, 1.1);
-  scene.add(hemi);                // sky/ground fill so no face is ever unlit
-  const dir = new THREE.DirectionalLight(0xffffff, 1.8);
-  dir.position.set(0.4, 0.8, -0.7); // camera space: above / right / forward of the eye
-  camera.add(dir);
-  camera.add(dir.target);           // target at the camera origin → lights whatever you look at
-  meshLights = { hemi, dir };
 }
 function applySavedFit(f) {
   if (!f.center) return;
@@ -578,14 +585,11 @@ async function setMeshMode(on) {
     meshMode = true;
     if (splatPts) splatPts.visible = false;
     meshGroup.visible = true;
-    ensureMeshLights();
-    meshLights.hemi.visible = meshLights.dir.visible = true;
     if (meshFit.center) applySavedFit(meshFit); else await applyMeshFit();
   } else {
     if (splatFailed) { chip('the splat model failed for this scan — staying in mesh mode'); meshIntent = true; return; }
     meshMode = false;
     if (meshGroup) meshGroup.visible = false;
-    if (meshLights) meshLights.hemi.visible = meshLights.dir.visible = false;
     if (splatPts) splatPts.visible = true; else startSplatLoad();  // lazy first load when mesh won boot
     applySavedFit(splatFit);
     scheduleSort();
@@ -655,7 +659,7 @@ for (const b of boxes) {
   boxGroup.add(fill);
 
   const label = makeLabel(b);
-  label.position.copy(seg.position).add(new THREE.Vector3(0, hy + fit.radius * 0.06, 0));
+  label.position.copy(seg.position).addScaledVector(worldUp, hy + fit.radius * 0.06);
   scene.add(label);
   label.visible = btns.labels?.getAttribute('aria-pressed') === 'true';
   labels.push(label);
@@ -727,8 +731,7 @@ function exitCamToOrbit() {        // first drag/zoom hands control back to orbi
   const v = camera.position.clone().sub(fit.center);
   const d = Math.max(1e-4, v.length());
   orbit.dist = d;
-  orbit.theta = Math.atan2(v.x, v.z);
-  orbit.phi = Math.acos(Math.max(-1, Math.min(1, v.y / d)));
+  orbitFrom(v.x, v.y, v.z);
   camMode = false; camera.fov=50; camera.updateProjectionMatrix(); syncPx();
   scheduleSort();
 }
@@ -797,7 +800,7 @@ if (!preview) { controlsEl.appendChild(bHaze); paintHaze(); }
 const bReset = $('#reset');
 bReset.onclick = () => {
   exitCamToOrbit(); syncButtons(); showDetails(false);
-  if (home.center) { fit.center.copy(home.center); fit.radius = home.radius; Object.assign(orbit, { theta: 0.6, phi: 1.25, dist: home.dist }); scheduleSort(); return; }
+  if (home.center) { fit.center.copy(home.center); fit.radius = home.radius; Object.assign(orbit, { theta: home.theta, phi: home.phi, dist: home.dist }); scheduleSort(); return; }
   fit.center.copy(metrics.bbox_center ? new THREE.Vector3(...metrics.bbox_center) : new THREE.Vector3());
   if (metrics.bbox_radius) fit.radius = Math.max(metrics.bbox_radius, 1e-3);
   Object.assign(orbit, { theta: 0.6, phi: 1.25, dist: fit.radius * 3.1 });
@@ -808,8 +811,8 @@ function syncButtons() { orbit.autorot = false; auto.setAttribute('aria-pressed'
 if (!preview && !boxes.length) chip('No 3D annotations on this scan.');
 
 // ---------------------------------------------------------------- boot: choose the mode
-// splat is the default; the view chip appears only when out/mesh.glb exists.
-// ?mode=mesh forces mesh mode, ?mode=splat forces splat even when a mesh exists.
+// The cleaned surface mesh is the default; scans without out/mesh.glb show their splats.
+// ?mode=splat starts on the splats, and the view chip switches between the two.
 let viewBtn = null;
 function paintViewBtn() {
   if (!viewBtn) return;
@@ -829,12 +832,12 @@ resize();
 new ResizeObserver(resize).observe(cv.parentElement);
 document.addEventListener('visibilitychange',invalidate);
 if (wantMesh && !preview) {
-  // Explicit mesh request: the (bounded) HEAD is on the critical path.
+  // The (bounded) HEAD is on the critical path.
   meshKnown = await meshProbe;
   if (meshKnown) { addViewBtn(); setMeshMode(true); }
-  else chip('no mesh.glb in this scan — showing splats');
+  else chip('No surface mesh in this scan. Showing the splats.');
 } else {
-  // Default splat view: never queue the model.ply download behind the mesh
+  // Splat view: never queue the model.ply download behind the mesh
   // HEAD round-trip — the splat fetch starts now and the Mesh button simply
   // appears when the probe lands.
   meshProbe.then((ok) => { meshKnown = ok; if (ok) addViewBtn(); });

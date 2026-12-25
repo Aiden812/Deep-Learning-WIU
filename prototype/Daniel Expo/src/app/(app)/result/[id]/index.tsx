@@ -9,15 +9,14 @@ import { ResultPage } from "../../../../components/ResultPage";
 import { day, time } from "../../../../components/SavedCard";
 import { SafetyLine } from "../../../../components/Shell";
 import { Btn, T } from "../../../../components/ui";
+import { VideoModel } from "../../../../components/VideoModel";
 import { Icon } from "../../../../icons";
 import { useScreenings } from "../../../../state/screenings";
-import { useServer } from "../../../../state/server";
 import { C } from "../../../../theme";
 
 export default function ResultStep() {
   const router = useRouter();
-  const { meta } = useServer();
-  const { saveOne, remove, saved, lastVideo } = useScreenings();
+  const { saveOne, remove, saved, models, build } = useScreenings();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const save = async (id: string) => { setBusy(true); await saveOne(id); setBusy(false); };
@@ -25,7 +24,9 @@ export default function ResultStep() {
     <ResultPage step={4} title="Your result">
       {(result, layout, { savedId, savedAt, saveError, guided }, id) => {
         const other = savedId ? saved?.find((x) => x.id !== savedId) : null;
-        const canBuild = guided && meta?.recon && lastVideo && result.key !== "normal";
+        const views = models[id] ?? [];
+        // Checked in this visit but never built, for example while the server had 3D views off.
+        const videos = views.length ? [] : (result.slides ?? []).filter((x) => x.kind === "video").map((x) => ({ uri: x.uri, name: "video.mp4" }));
         return (
           <>
             {result.demo && <Message>This is a made-up sample. It isn't saved to your history.</Message>}
@@ -49,10 +50,15 @@ export default function ResultStep() {
               </Message>
             )}
             <ResultBody result={result} layout={layout} />
-            {!result.demo && (other || canBuild) && (
+            {views.map((m) => <VideoModel key={m.key} model={m} title={views.length > 1 ? `3D view of ${m.name}` : "3D view"} narrow={layout.narrow} />)}
+            {!result.demo && videos.length > 0 && (
+              <Message action={<Btn label="Build a 3D view" icon="box" variant="soft" size="sm" onPress={() => build(id, videos)} />}>
+                Your video doesn't have a 3D view yet.
+              </Message>
+            )}
+            {!result.demo && other && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-                {other && <Btn label="Compare with last time" icon="compare" variant="soft" size="sm" onPress={() => router.push(`/compare?a=${other.id}&b=${savedId}`)} />}
-                {canBuild && <Btn label="Build a 3D view" icon="box" variant="soft" size="sm" onPress={() => router.push("/scan?from=check")} />}
+                <Btn label="Compare with last time" icon="compare" variant="soft" size="sm" onPress={() => router.push(`/compare?a=${other.id}&b=${savedId}`)} />
               </View>
             )}
             <SafetyLine />

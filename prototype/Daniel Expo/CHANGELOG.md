@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Videos you check are now turned into a 3D gaussian splat model automatically, healthy results included. If one was never started, the result page has a button for it. The result page shows the progress and then the model, and you can leave while it builds. This replaces the "Build a 3D view" button on results.
+- The 3D view opens on the cleaned-up surface model instead of the raw splats, the right way up and in the colours of the video. "Reset view" returns to the side that was filmed. The splats are still under "Scan details".
+- 3D views are on by default when `recon3d` is installed. `RECON=0` turns them off.
+- 3D models now keep the whole mouth and some of the face around it. The crop used to cut into the upper lip, and could miss the teeth in side views.
+- A 3D build that was cut off by a server restart now says so instead of showing as running for ever.
+- The terms now say that videos are kept for their 3D view, so everyone is asked to accept them again.
 - Result page: you can now look through every photo and video you added, with arrows, thumbnails or a swipe. Each shows its own finding and outlines, and skipped ones say why.
 - Result page: videos can be played and scrubbed. The outlines follow the video, coloured parts of the bar show where something stood out, and it opens on the clearest sign. The picture keeps up while you drag. Only for the current visit: history still keeps one photo.
 - Video outlines use each frame's real timestamp, so they stay in step on phone videos with a varying frame rate.

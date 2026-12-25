@@ -126,6 +126,24 @@ def start_worker() -> None:
         _worker.start()
 
 
+_recovered = False
+
+
+def fail_interrupted() -> None:
+    """Jobs die with the server that ran them. Say so once per process, before any new job, or
+    their status would read "running" for ever."""
+    global _recovered
+    if _recovered:  # attach() runs once per app, and again on a live reload with jobs still going
+        return
+    _recovered = True
+    if not config.JOBS_ROOT.is_dir():
+        return
+    for d in config.JOBS_ROOT.iterdir():
+        if d.is_dir() and jobstore.read_meta(d).get("status") in ("queued", "running"):
+            reason = "interrupted: the server restarted before this was finished"
+            jobstore.write_meta(d, status="failed", error=reason, fallback_reason=reason, finished_at=time.time())
+
+
 def _loop() -> None:
     while True:
         job_dir = _queue.get()

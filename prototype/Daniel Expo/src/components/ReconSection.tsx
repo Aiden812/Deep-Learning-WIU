@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
-import WebView from 'react-native-webview';
+import { Text, View } from 'react-native';
 import { hasMouthLidar, lidarCapability, onRecordProgress, recordMouth, stopRecording } from '../mouthlidar';
 import type { ZipMedia } from '../recon';
-import { R } from '../theme';
 import { Action, ReconPanel, s, type ReconSectionProps } from './ReconPanel';
+import ReconViewer from './ReconViewer';
 
 export type { ReconSectionProps } from './ReconPanel';
 export default function ReconSection(props: ReconSectionProps) {
@@ -55,15 +54,5 @@ function NativeScan(props: ReconSectionProps) {
     {!!error && <Text accessibilityRole="alert" style={s.small}>{error}</Text>}
     {recording ? <Action label={stopping ? 'Finishing recording…' : 'Finish recording'} disabled={stopping} onPress={finish} /> :
       bundle ? <Action label="Use original video instead" onPress={() => { setBundle(null); setError(''); }} /> : <Action label="Record a 3D scan" onPress={record} />}
-  </View> : null} viewer={(url, height) => <NativeViewer url={url} height={height} />} />;
-}
-function NativeViewer({url, height}: { url: string; height: number }) {
-  const [error, setError] = useState('');
-  return <>
-    <View style={{ height, borderRadius: R.sm, overflow: 'hidden', backgroundColor: '#171513' }}>
-      <WebView source={{uri: url}} style={{flex: 1}} allowsInlineMediaPlayback onError={() => setError('The embedded viewer could not load. Try opening it in your browser.')} />
-    </View>
-    {!!error && <Text accessibilityRole="alert" style={s.small}>{error}</Text>}
-    <Action label="Open viewer in browser" onPress={() => { void Linking.openURL(url).catch(() => setError('Could not open a browser on this device.')); }} />
-  </>;
+  </View> : null} viewer={(url, height) => <ReconViewer url={url} height={height} />} />;
 }
