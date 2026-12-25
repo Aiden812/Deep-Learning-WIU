@@ -5,7 +5,7 @@ import { api, ApiError, errorText, fetchPhoto, savedMedia } from "../api";
 import { isWeb } from "../components/ui";
 import type { ConditionKey } from "../data";
 import { videoThumbnail } from "../platform/media";
-import { startRecon, type VideoMedia } from "../recon";
+import { startRecon, type BuildMethod, type VideoMedia } from "../recon";
 import {
   demoResult, fromRecord, hasMore, isCondition, labelled, mediaPart, predict, savedPhotoPart, toRecord, withMedia,
   type Labelled, type MediaItem, type Result, type SavedMedia, type Track, type Unclear,
@@ -47,6 +47,9 @@ type Screenings = {
   build: (id: string, videos: VideoMedia[]) => void;
   /* The same for a saved result, from the videos the server kept with it. */
   buildSaved: (id: string) => Promise<void>;
+  /* How new 3D views are built. Remembered on this device. */
+  method: BuildMethod;
+  setMethod: (m: BuildMethod) => void;
 
   saved: Saved[] | null;
   error: string | null;
@@ -61,6 +64,7 @@ export const useScreenings = () => use(Ctx)!;
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 const MODELS_KEY = "smilecheck.models";
+const METHOD_KEY = "smilecheck.3d-method";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const revoke = (m: { uri: string }) => { if (isWeb && m.uri.startsWith("blob:")) URL.revokeObjectURL(m.uri); };
 
@@ -101,6 +105,14 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
   // the result and its video are there, the server is told they belong together, and keeps them so.
   const [models, setModels] = useState<Record<string, VideoModel[]>>({});
   const [modelsRead, setModelsRead] = useState(false);
+  const [method, setMethodState] = useState<BuildMethod>("fast");
+  const chosen = useRef<BuildMethod>("fast"); // for a build that starts later in the same step
+  const setMethod = useCallback((m: BuildMethod) => {
+    chosen.current = m;
+    setMethodState(m);
+    store(METHOD_KEY, m);
+  }, []);
+  useEffect(() => { load(METHOD_KEY).then((m) => { if (m === "fast" || m === "detailed") { chosen.current = m; setMethodState(m); } }); }, []);
   const modelsKey = `${MODELS_KEY}.${(user?.email ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "_")}`;
   useEffect(() => {
     let live = true;
@@ -127,7 +139,7 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
     uploads.current.set(key, ctrl);
     change({ job: null, error: null });
     try {
-      change({ job: await startRecon(base, video, null, "detailed", ctrl.signal) });
+      change({ job: await startRecon(base, video, null, chosen.current, ctrl.signal) });
     } catch (e) {
       change({ error: ctrl.signal.aborted ? "Sending the video took too long. Check your connection, then try again." : errorText(e) });
     } finally {
@@ -192,7 +204,7 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
     return [...mine, ...kept.filter((k) => !mine.some((m) => m.job === k.job)).map((k) => ({ key: k.job, name: k.name, job: k.job, error: null }))];
   }, [models, saved]);
   const buildSaved = useCallback(async (id: string) => {
-    const row = await api<Saved>("POST", `/api/history/${encodeURIComponent(id)}/models/build`, undefined, 120000);
+    const row = await api<Saved>("POST", `/api/history/${encodeURIComponent(id)}/models/build?method=${chosen.current}`, undefined, 120000);
     setSaved((cur) => cur?.map((x) => (x.id === id ? row : x)) ?? null);
   }, []);
 
@@ -334,9 +346,9 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Screenings>(() => ({
-    media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, saveMedia, modelsOf, rebuild, build, buildSaved,
+    media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, saveMedia, modelsOf, rebuild, build, buildSaved, method, setMethod,
     saved, error, reload, remove, removeAll, photo, mediaOf,
-  }), [media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, saveMedia, modelsOf, rebuild, build, buildSaved, saved, error, reload, remove, removeAll, photo, mediaOf]);
+  }), [media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, saveMedia, modelsOf, rebuild, build, buildSaved, method, setMethod, saved, error, reload, remove, removeAll, photo, mediaOf]);
   return <Ctx value={value}>{children}</Ctx>;
 }
 

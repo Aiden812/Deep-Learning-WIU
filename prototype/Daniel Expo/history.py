@@ -30,6 +30,7 @@ import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -361,7 +362,7 @@ def add_model(sid: str, body: Model, request: Request):
 
 
 @router.post("/history/{sid}/models/build")
-def build_models(sid: str, request: Request):
+def build_models(sid: str, request: Request, method: Literal["fast", "detailed"] = "detailed"):
     """Builds the 3D views of a saved screening that has none, from its saved videos."""
     row = _own(request, sid)
     _need_recon()
@@ -372,7 +373,7 @@ def build_models(sid: str, request: Request):
                 path = _media_path(folder, n)
                 if path and path.suffix in VIDEO_TYPES:
                     label = json.loads((folder / f"{n}.json").read_text(encoding="utf-8")).get("label")
-                    _link(row, recon.start_from(path), str(label or "Video"))
+                    _link(row, recon.start_from(path, fast=method == "fast"), str(label or "Video"))
     return _view(row)
 
 

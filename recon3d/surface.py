@@ -325,8 +325,9 @@ def extract(tsdf, wsum, lo, voxel, min_weight: float):
 # ---------- mesh ----------
 
 def compact(v, f):
-    used, inv = np.unique(f, return_inverse=True)
-    return v[used], inv.reshape(-1, 3)
+    used = np.zeros(len(v), bool)
+    used[f] = True
+    return v[used], (np.cumsum(used) - 1)[f]
 
 
 def largest_piece(v, f, keep_frac: float = 1.0):
@@ -360,7 +361,8 @@ def boundary_loops(f):
     """Vertex loops along edges that belong to one face only."""
     e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
     key = np.sort(e, 1)
-    _, idx, cnt = np.unique(key, axis=0, return_index=True, return_counts=True)
+    _, idx, cnt = np.unique(key[:, 0].astype(np.int64) * (int(f.max()) + 1) + key[:, 1],
+                            return_index=True, return_counts=True)
     nxt: dict[int, list[int]] = {}
     for a, b in e[idx[cnt == 1]]:
         nxt.setdefault(int(a), []).append(int(b))
@@ -554,8 +556,23 @@ class Caster:
 
 # ---------- texture ----------
 
-def unwrap(v, f):
-    """UV atlas -> (vertex index per new vertex, new faces, uv in [0, 1], y down)."""
+def ahead(fn, n: int, workers: int = 6):
+    """fn(0), fn(1), ... in order, worked out a few at a time so memory stays small."""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(workers) as pool:
+        due = deque()
+        for i in range(n):
+            due.append(pool.submit(fn, i))
+            if len(due) > workers:
+                yield due.popleft().result()
+        while due:
+            yield due.popleft().result()
+
+
+def unwrap(v, f, pieces: int = 50):
+    """UV atlas -> (vertex index per new vertex, new faces, uv in [0, 1], y down). Charts cover at
+    most 1/pieces of the surface: more is quicker, fewer leaves fewer seams."""
     import xatlas
     atlas = xatlas.Atlas()
     atlas.add_mesh(v.astype(np.float32), f.astype(np.uint32), vertex_normals(v, f).astype(np.float32))
@@ -563,9 +580,9 @@ def unwrap(v, f):
     co.max_iterations = 1       # more hardly changes the layout and takes minutes
     co.max_cost = 8.0          # fewer, larger charts: fewer seams
     co.normal_seam_weight = 1.0
-    # Flattening one huge chart can take many minutes; pieces of a fiftieth take seconds
+    # Flattening one huge chart can take many minutes
     area = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1).sum() / 2
-    co.max_chart_area = float(area) / 50
+    co.max_chart_area = float(area) / pieces
     po = xatlas.PackOptions()
     po.padding = 4
     po.bilinear = True
@@ -592,14 +609,14 @@ def raster_uv(uv, f, size: int):
 
 
 def bake(v, f, images, masks, Ks, w2cs, size: int = 2048, sharp=None, device: str = "cuda",
-         detail_sigma: float = 6.0, progress=None):
+         detail_sigma: float = 6.0, progress=None, pieces: int = 50):
     """Texture from the photos. images: BGR uint8; masks: uint8, 0 = not this subject.
 
     Colour below detail_sigma pixels is averaged over every view that sees the point (no
     exposure seams, highlights fade). Finer detail comes from the few best views only (no
     ghosting from the pixel or two that a living face moves between frames).
     Returns (vertex map, faces, uv, texture BGR uint8, fraction of texels seen)."""
-    vm, fi, uv = unwrap(v, f)
+    vm, fi, uv = unwrap(v, f, pieces)
     face, bary = raster_uv(uv, fi, size)
     on = face >= 0
     tri = fi[face[on]]
@@ -620,9 +637,12 @@ def bake(v, f, images, masks, Ks, w2cs, size: int = 2048, sharp=None, device: st
     top_w = torch.zeros((n, K_TOP), device=device)
     top_c = torch.zeros((n, K_TOP, 3), device=device)
     diag = float(np.linalg.norm(v.max(0) - v.min(0)))
-    for i, (im, m, K, E) in enumerate(zip(images, masks, Ks, w2cs)):
+
+    def prepare(i):
+        """The processor's share of one photo: (detail and colour, depth and trust)."""
+        im, m = images[i], masks[i]
         h, w = im.shape[:2]
-        dm = cast.depth(K, E, w, h)
+        dm = cast.depth(Ks[i], w2cs[i], w, h)
         ok = ((m > 0) & (dm > 0)).astype(np.uint8)
         # stay away from the outline: a pixel there is part background
         inner = cv2.distanceTransform(np.pad(ok, 1), cv2.DIST_L2, 5)[1:-1, 1:-1]
@@ -634,8 +654,12 @@ def bake(v, f, images, masks, Ks, w2cs, size: int = 2048, sharp=None, device: st
         ow = ok[..., None].astype(np.float32)   # blur inside the subject only
         bw = cv2.GaussianBlur(ow, (0, 0), detail_sigma)
         bl = cv2.GaussianBlur(x * ow, (0, 0), detail_sigma) / np.maximum(bw.reshape(h, w, 1), 1e-4)
-        maps = torch.from_numpy(np.concatenate([x - bl, bl], -1)).to(device).permute(2, 0, 1)
-        aux = torch.from_numpy(np.stack([dm, inner.astype(np.float32)])).to(device)
+        return np.concatenate([x - bl, bl], -1), np.stack([dm, inner.astype(np.float32)])
+
+    for i, (maps, aux) in enumerate(ahead(prepare, len(images))):
+        (h, w), K, E = images[i].shape[:2], Ks[i], w2cs[i]
+        maps = torch.from_numpy(maps).to(device).permute(2, 0, 1)
+        aux = torch.from_numpy(aux).to(device)
         R = torch.tensor(E[:3, :3], dtype=torch.float32, device=device)
         t = torch.tensor(E[:3, 3], dtype=torch.float32, device=device)
         Kt = torch.tensor(K, dtype=torch.float32, device=device)

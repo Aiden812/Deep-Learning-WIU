@@ -80,7 +80,7 @@ if (!surfaceOnly) downloadLink(file, preview ? 'Point cloud (.ply)' : 'Gaussian 
 const boxes = preview ? [] : (bx.boxes || []);
 const marks = bx.painted ? await meta('marks') : {};   // painted areas, by box id
 const scaleSrc = bx.scale_source || result.scale_source || 'arbitrary';
-$('#kind').textContent = preview ? 'Point cloud preview' : 'Detailed reconstruction';
+$('#kind').textContent = preview ? 'Point cloud preview' : '3D model';
 if (preview) chip('Sparse points from the capture. No training or annotations.');
 if (metrics.backend) chip(metrics.backend === 'arkit' ? 'LiDAR + video' : 'Video only');
 if (metrics.registered_frac != null) chip(`${Math.round(metrics.registered_frac * 100)}% of frames tracked`);

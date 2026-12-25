@@ -218,7 +218,11 @@ def poses_colmap(job: Path, man: dict) -> int:
               + (f", median reproj {mean_reproj:.2f}px" if mean_reproj else "")
               + " — film slowly, in a circle, with the light on the teeth", file=sys.stderr)
         return 1
+    return export(job, man, rec, frac, mean_reproj, single)
 
+
+def export(job: Path, man: dict, rec, frac: float, mean_reproj: float | None, single: bool = True) -> int:
+    """A solved reconstruction -> the files the later stages read."""
     by_name = {fr["file"]: fr for fr in man["frames"]}
     order = {im_id: by_name[Path(str(rec.image(im_id).name)).name]["i"] for im_id in _registered(rec)}
     frames, obs_f, obs_p = [], [], []

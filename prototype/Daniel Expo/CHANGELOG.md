@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 3D views are now ready in under a minute (about 40 to 45 seconds in our tests, down from 2 to 6 minutes). A Fast / Detailed switch lets you choose the old, slower method, which keeps a little more fine shape. You can choose when you add a video, and switch on any finished 3D view. Both versions are kept, so going back is instant. Your choice is remembered on the device. A newly set-up server first needs a few minutes in the background to prepare its graphics card; until then a 3D view can take a little over a minute.
 - 3D views now belong to the saved result: they open on any device you sign in on, stay until you delete the result, and are in your data download. They used to be remembered by one browser and could be cleaned up by the server. Ones this browser remembers are moved over by themselves.
 - A 3D view that failed can be tried again from the result page without sending the video again. One that was cut off by a server restart now says that, instead of blaming the video. Saved videos without a 3D view can get one too.
 - Results in your history now keep every photo and video you added, not just one photo. You can look through them all as you could right after the check: videos play and scrub with their outlines, and each photo has its own finding. They are deleted and downloaded together with the result. Photos are made smaller, and location data is removed from photos and from MP4 and MOV files. Results saved before this still show one photo.

@@ -5,7 +5,7 @@ import { isWeb } from "../components/ui";
 import { load, store } from "./storage";
 
 export type ServerStatus = "checking" | "ok" | "down";
-export type Meta = { recon?: any; features?: { cost: boolean; ask: boolean } };
+export type Meta = { recon?: false | { fast?: boolean }; features?: { cost: boolean; ask: boolean } };
 
 // Read once, before the router rewrites the address. ?demo=calculus opens a sample after sign-in.
 const query = isWeb && typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;

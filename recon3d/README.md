@@ -44,8 +44,8 @@ $env:RECON = 1
 flagged video result. Without `RECON=1` (or `RECON=0`) the apps behave exactly as before.
 
 Jobs also run headless: `python -m recon3d.tools.run_job <video.mp4> [--arkit <rec.zip>]`
-(default preview; add `--mode detailed` for a trained model). `POST /api/recon` accepts
-`mode=preview|detailed`; legacy `fast` remains detailed with 15,000 iterations.
+(default preview; add `--mode fast` or `--mode detailed` for a full model). `POST /api/recon` accepts
+`mode=preview|fast|detailed`. Without the surface pipeline, `fast` is the splat pipeline with 15,000 iterations.
 Outputs stay under `data/recon/<job>/`: preview uses `out/points.ply`, detailed uses
 `out/mesh.glb` (`out/model.ply` with the splat pipeline); both publish `out/result.json`, metrics and stage logs. The viewer is
 `http://<pc>:8713/recon-assets/<job>/viewer`. It opens on the cleaned surface mesh; add `?mode=splat` for the splats.
@@ -77,7 +77,8 @@ highlights and glossy teeth have no texture to track. The two paths:
 
 ## The surface pipeline (default)
 
-extract → detect → poses → surface → lift, about 2 to 5 minutes on an RTX 5070 Ti.
+extract → detect → poses → surface → lift, about 2 to 6 minutes on an RTX 5070 Ti. This is the
+**detailed** build; see below for the fast one.
 
 1. **Only the person counts.** `tools/subject_mask.py` outlines the head in every frame. The
    head moves against the room, so background points bend the camera path, and background
@@ -104,6 +105,27 @@ commercial product. `RECON_DA3_MODEL=DA3-BASE` is Apache-2.0 with less detail.
 Knobs: `RECON_SURFACE=1`, `RECON_DA3_MODEL`, `RECON_DEPTH_VIEWS=36`, `RECON_DEPTH_SIDE=728`,
 `RECON_SURFACE_RES=640`, `RECON_SURFACE_FACES=80000`, `RECON_TEXTURE=4096`. 36 views need about
 10 GB of graphics memory; with less it retries with fewer views.
+
+## The fast build
+
+The same steps in about 40 to 45 seconds on an RTX 5070 Ti and Ryzen 7 9700X. The app has a
+Fast / Detailed switch and starts on Fast. What makes it quicker:
+
+- One process (`stage_fast.py`) does everything but the detector, which runs next to it. The depth
+  model loads while the cameras are being solved.
+- 40 frames instead of up to 200, matched on the GPU.
+- `quick.py` does the slow surface maths (agreement, fusion, smoothing) on the GPU.
+  `tests/test_recon_fast.py` holds it to the same results as `surface.py`.
+- Depth maps of 700 px instead of 728, a 420 grid instead of 640, 60,000 triangles instead of 80,000.
+- `warm_up.py`: the graphics driver converts PyTorch's kernels for the card on first use, about 20 s
+  per build, and stores only part of the result each time. The server therefore does this once by
+  itself while it has nothing to build, after the first start and after a driver or PyTorch update.
+  It takes a few minutes and steps aside for real jobs; builds before it is done take about 60 to
+  70 s. The result is in `recon3d/.appdata/cuda-cache` (not in git). `RECON_WARM_UP=0` turns it off.
+
+`POST /api/recon/<job>/method {"method": "fast"|"detailed"}` switches a finished view. The other
+build is kept in `<job>/kept/`, so each is made only once. Knobs: `RECON_FAST_VIEWS=40`,
+`RECON_FAST_DEPTH_SIDE=700`, `RECON_FAST_SURFACE_RES=420`, `RECON_FAST_FACES=60000`.
 
 ## Stages (one subprocess per stage, logs under `data/recon/<job>/logs/`)
 
@@ -137,7 +159,8 @@ Spirula stores downloaded models + license state under `%LOCALAPPDATA%\spirula-s
 `config.spirula_env()` redirects `APPDATA`/`LOCALAPPDATA` to `recon3d\.appdata\` for every
 spawn (the models dir must be writable; BiRefNet weights + gui.conf live there once accepted).
 
-Tests: `recon3d\.venv\Scripts\python tests/test_recon_surface.py` (fusion, hole closing, edge
+Tests: `tests/test_recon_fast.py` (run it with both `python` and `recon3d\.venv\Scripts\python`: the
+switch, failures, and the GPU maths against the original). `recon3d\.venv\Scripts\python tests/test_recon_surface.py` (fusion, hole closing, edge
 cut and texture on a synthetic ball, CPU). `python tests/test_recon_unit.py` (CPU: pose maths, unprojection, IoU, OBB, tracking,
 and extract→poses→preview / lift on a synthetic ARKit job). Also run
 `python tests/test_recon_preview.py` for mode planning, measured-point publishing,

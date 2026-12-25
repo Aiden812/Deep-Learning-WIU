@@ -14,7 +14,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("video", nargs="?", help="video file (omit for an ARKit-only job)")
     ap.add_argument("--arkit", help="ARKit recording zip (arkit/manifest.jsonl inside)")
-    ap.add_argument("--mode", choices=("preview", "detailed"), default="preview",
+    ap.add_argument("--mode", choices=("preview", "fast", "detailed"), default="preview",
                     help="measured point cloud (default) or fitted model with screening overlays")
     a = ap.parse_args(argv)
     if not a.video and not a.arkit:
@@ -31,7 +31,7 @@ def main(argv=None):
             sys.exit(f"no such file: {src}")
         (jd / "video.mp4").write_bytes(src.read_bytes())
     vbytes = (jd / "video.mp4").stat().st_size if (jd / "video.mp4").exists() else 0
-    jobstore.write_meta(jd, mode=a.mode, has_arkit=a.arkit is not None, video_bytes=vbytes)
+    jobstore.write_meta(jd, mode="detailed" if a.mode == "fast" else a.mode, fast=a.mode == "fast", has_arkit=a.arkit is not None, video_bytes=vbytes)
 
     t0 = time.time()
     orchestrator.run_job(jd)

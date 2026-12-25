@@ -163,10 +163,10 @@ def agreement(depths, valid, Ks, w2cs, tol: float = 0.012, others: int = 10):
     return np.stack(out), np.stack(better).astype(np.float32)
 
 
-def run_depth(views, idx):
+def run_depth(views, idx, net=None):
     import torch
     from . import depth_model
-    net = depth_model.load()
+    net = net or depth_model.load()
     try:
         while True:
             try:
@@ -197,28 +197,8 @@ def run(job: Path) -> None:
     idx, (depths, conf, Ks) = run_depth(views, idx)
     log(f"depth for {len(idx)} views at {depths.shape[2]}x{depths.shape[1]}")
 
-    sc = anchor_scale(job, views, idx, depths, Ks)
-    log(f"scale spread {100 * np.std(sc / np.median(sc)):.2f}%")
-    depths = depths * sc[:, None, None].astype(np.float32)
     w2cs = [views[i]["w2c"] for i in idx]
-    h, w = depths.shape[1:]
-    valid = np.stack([cv2.resize(views[i]["mask"], (w, h), interpolation=cv2.INTER_NEAREST) > 0 for i in idx])
-    conf_ok = conf > min(MIN_CONF, float(np.percentile(conf[valid], 10)))
-    valid &= np.stack([filled(c) for c in conf_ok & valid]) & (depths > 0)
-    agree, better = agreement(depths, valid, Ks, w2cs)
-    depths = agreement(better, valid, Ks, w2cs)[1]
-    log(f"views agree on {100 * (agree[valid] >= 0.5).mean():.1f}% of the surface")
-    # A view taken while the mouth moved disagrees with the rest: let the steady ones decide
-    steady = np.array([agree[k][valid[k]].mean() if valid[k].any() else 0 for k in range(len(idx))])
-    steady = (steady / steady.max()) ** 4
-    slack = 1 + 4 * np.maximum(np.clip((3.5 - conf) / 1.5, 0, 1), np.clip((0.7 - agree) / 0.4, 0, 1))
-    weights = []
-    for k in range(len(idx)):
-        ok = valid[k] & (agree[k] > 0.25)
-        cos = surface.view_cosine(depths[k], Ks[k])
-        weights.append(surface.edge_weight(depths[k], ok) * (cos > 0.08) * cos
-                       * np.clip(conf[k] - 1, 0.1, 9) * agree[k] * steady[k]
-                       * surface.feather(ok, 0.06 * max(h, w)))
+    depths, weights, slack, share = weigh(job, views, idx, depths, conf, Ks, agreement, log)
     step(0.35, "building the surface")
     v, f = surface.reconstruct(depths, weights, Ks, w2cs, config.SURFACE_RES // 2, config.SURFACE_FACES, slack)
     log("first surface")
@@ -232,16 +212,51 @@ def run(job: Path) -> None:
 
     step(0.6, "painting the surface")
     use = [x for x in views if x["share"] > 0.05]
-    vm, fi, uv, tex, seen = surface.bake(
+    baked = surface.bake(
         v, f, [x["image"] for x in use], [x["mask"] for x in use], [x["K"] for x in use],
         [x["w2c"] for x in use], config.TEXTURE, [x["sharp"] for x in use],
         progress=lambda a, b: step(0.65 + 0.3 * a / b, f"painting from photo {a} of {b}"))
-    log(f"texture from {len(use)} photos, {100 * seen:.1f}% of the surface seen")
+    log(f"texture from {len(use)} photos, {100 * baked[-1]:.1f}% of the surface seen")
+    publish(job, cams, v, f, baked, len(idx), share)
+    log("done")
 
-    out = job / "out"
+
+def weigh(job: Path, views, idx, depths, conf, Ks, agree_fn, log):
+    """Depth in the cameras' scale, and how far each pixel is to be trusted.
+    Returns (depths, weights, slack, share of the surface the views agree on)."""
+    sc = anchor_scale(job, views, idx, depths, Ks)
+    log(f"scale spread {100 * np.std(sc / np.median(sc)):.2f}%")
+    depths = depths * sc[:, None, None].astype(np.float32)
+    w2cs = [views[i]["w2c"] for i in idx]
+    h, w = depths.shape[1:]
+    valid = np.stack([cv2.resize(views[i]["mask"], (w, h), interpolation=cv2.INTER_NEAREST) > 0 for i in idx])
+    conf_ok = conf > min(MIN_CONF, float(np.percentile(conf[valid], 10)))
+    valid &= np.stack([filled(c) for c in conf_ok & valid]) & (depths > 0)
+    agree, better = agree_fn(depths, valid, Ks, w2cs)
+    depths = agree_fn(better, valid, Ks, w2cs)[1]
+    share = float((agree[valid] >= 0.5).mean())
+    log(f"views agree on {100 * share:.1f}% of the surface")
+    # A view taken while the mouth moved disagrees with the rest: let the steady ones decide
+    steady = np.array([agree[k][valid[k]].mean() if valid[k].any() else 0 for k in range(len(idx))])
+    steady = (steady / steady.max()) ** 4
+    slack = 1 + 4 * np.maximum(np.clip((3.5 - conf) / 1.5, 0, 1), np.clip((0.7 - agree) / 0.4, 0, 1))
+    weights = []
+    for k in range(len(idx)):
+        ok = valid[k] & (agree[k] > 0.25)
+        cos = surface.view_cosine(depths[k], Ks[k])
+        weights.append(surface.edge_weight(depths[k], ok) * (cos > 0.08) * cos
+                       * np.clip(conf[k] - 1, 0.1, 9) * agree[k] * steady[k]
+                       * surface.feather(ok, 0.06 * max(h, w)))
+    return depths, weights, slack, share
+
+
+def publish(job: Path, cams: dict, v, f, baked, n_views: int, share: float) -> None:
+    """The model's files and its numbers."""
+    vm, fi, uv, tex, seen = baked
+    out, size = job / "out", len(tex)
     n = surface.vertex_normals(v, f)
     surface.write_glb(out / "mesh.glb", v[vm], fi, uv, tex, n[vm])
-    xy = np.clip((uv * config.TEXTURE).astype(int), 0, config.TEXTURE - 1)
+    xy = np.clip((uv * size).astype(int), 0, size - 1)
     rgb = np.zeros((len(v), 3), np.uint8)
     rgb[vm] = tex[xy[:, 1], xy[:, 0]][:, ::-1]
     surface.write_ply(out / "mesh.ply", v, f, rgb)
@@ -249,13 +264,12 @@ def run(job: Path) -> None:
     lo, hi = np.percentile(v, 1, 0), np.percentile(v, 99, 0)
     pm = json.loads((out / "pose_metrics.json").read_text(encoding="utf-8"))
     pm.update({"trainer": "surface", "representation": "mesh", "triangles": int(len(f)),
-               "depth_model": config.DA3_MODEL, "depth_views": len(idx),
-               "view_agreement": round(float((agree[valid] >= 0.5).mean()), 3),
+               "depth_model": config.DA3_MODEL, "depth_views": n_views,
+               "view_agreement": round(share, 3),
                "texture_seen": round(seen, 3), "scale_source": cams.get("scale_source"),
                "bbox_center": ((lo + hi) / 2).tolist(),
                "bbox_radius": float(np.linalg.norm(hi - lo) / 2)})
     (out / "metrics.json").write_text(json.dumps(pm, indent=1), encoding="utf-8")
-    log("done")
 
 
 def main() -> int:

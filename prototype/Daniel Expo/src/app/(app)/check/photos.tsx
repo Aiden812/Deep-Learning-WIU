@@ -3,6 +3,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import { errorText } from "../../../api";
+import { BuildMethod } from "../../../components/BuildMethod";
 import { Message } from "../../../components/forms";
 import { PopIn, Press } from "../../../components/motion";
 import { BackNext, Page, Steps } from "../../../components/Shell";
@@ -12,6 +13,7 @@ import { pickFromCamera, pickFromLibrary, usePasteAndDrop } from "../../../platf
 import { describe } from "../../../screening";
 import { useAuth } from "../../../state/auth";
 import { useScreenings, type NewMedia } from "../../../state/screenings";
+import { useServer } from "../../../state/server";
 import { C, R, SHADOW } from "../../../theme";
 
 const touch = !isWeb || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
@@ -20,7 +22,8 @@ const pasteKey = isWeb && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘V" : 
 export default function AddPhotos() {
   const router = useRouter();
   const consent = !!useAuth().user?.consent?.check;
-  const { media, addMedia, removeMedia } = useScreenings();
+  const { media, addMedia, removeMedia, method, setMethod } = useScreenings();
+  const { meta } = useServer();
   const [error, setError] = useState<string | null>(null);
 
   // Opened by its address without having agreed yet: start at the beginning.
@@ -70,6 +73,13 @@ export default function AddPhotos() {
                 </View>
                 <T size={15} color={C.ink2}>Are your teeth bright, sharp and filling the frame? If not, remove it and try again.</T>
               </View>
+            )}
+            {!!meta?.recon && meta.recon.fast && media.some((m) => m.kind === "video") && (
+              <Card narrow={layout.narrow} style={{ gap: 14 }}>
+                <T w={500} size={20}>3D view of your video</T>
+                <T size={15} color={C.ink2}>We also turn the video into a model you can rotate. Detailed keeps a little more of the fine shape. You can switch later.</T>
+                <BuildMethod value={method} onChange={setMethod} />
+              </Card>
             )}
           </>
         );

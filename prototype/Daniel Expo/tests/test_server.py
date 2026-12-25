@@ -337,10 +337,10 @@ class ServerTest(unittest.TestCase):
     # ---------------------------------------------------------- 3D views
     def recon_on(self):
         """3D views on, with a stand-in for the service that queues builds without running them."""
-        def start_from(video):
+        def start_from(video, fast=False):
             job = history.jobs.new_job()
             (job / "video.mp4").write_bytes(video.read_bytes())
-            history.jobs.write_meta(job, status="queued", queued_at=time.time())
+            history.jobs.write_meta(job, status="queued", queued_at=time.time(), fast=fast)
             return job.name
         history.recon = types.SimpleNamespace(start_from=start_from)
         self.addCleanup(setattr, history, "recon", None)
@@ -406,6 +406,12 @@ class ServerTest(unittest.TestCase):
         first = build().json()["models"]
         self.assertEqual(len(first), 1)
         self.assertEqual(build().json()["models"], first)  # not twice
+        self.assertFalse(history.jobs.read_meta(history.jobs.job_dir(first[0]["job"]))["fast"])
+        again = self.save(h, client_id="client-0002").json()["id"]
+        self.send_video(h, again, name="clip.mp4", data=self.mp4())
+        self.assertEqual(self.c.post(f"/api/history/{again}/models/build?method=slow", headers=h).status_code, 422)
+        fast = self.c.post(f"/api/history/{again}/models/build?method=fast", headers=h).json()["models"][0]["job"]
+        self.assertTrue(history.jobs.read_meta(history.jobs.job_dir(fast))["fast"])
         self.assertTrue((history.jobs.job_dir(first[0]["job"]) / history.jobs.KEEP).exists())
 
     def test_save_rules(self):

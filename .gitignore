@@ -80,3 +80,4 @@ recon3d/vendor/
 /pip-unpack-*/
 /.*.log.*
 recon3d/.appdata/hf/
+recon3d/.appdata/cuda-cache/

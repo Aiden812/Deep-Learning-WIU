@@ -262,8 +262,10 @@ def _score(track, spread_bins):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True, type=Path)
-    args = ap.parse_args()
-    job = args.job
+    return run(ap.parse_args().job)
+
+
+def run(job: Path) -> int:
     det_p = job / "detect_boxes.json"
     if not det_p.exists():
         print("ERROR: lift: no detect_boxes.json", file=sys.stderr)

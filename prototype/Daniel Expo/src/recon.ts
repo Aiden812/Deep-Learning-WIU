@@ -2,7 +2,8 @@ import { api, authHeaders } from './api';
 
 export type VideoMedia = { uri: string; name: string; mime?: string; file?: Blob };
 export type ZipMedia = { uri: string; name: string };
-export type ReconMode = 'preview' | 'detailed';
+export type BuildMethod = 'fast' | 'detailed';
+export type ReconMode = 'preview' | BuildMethod;
 export type ReconStage = {
   key: string;
   state: 'pending' | 'running' | 'done' | 'skipped' | 'failed';
@@ -20,6 +21,9 @@ export type ReconStatus = {
   error?: string;
   result?: { mode?: ReconMode; representation?: string; point_count?: number; note?: string; viewer_url?: string };
   viewer_url?: string;
+  finished_at?: number | null;
+  // Null where the server has one way of building only.
+  methods?: { current: ReconMode; ready: BuildMethod[]; can_build: boolean } | null;
 };
 
 export async function startRecon(base: string, media: VideoMedia | null, arkit: ZipMedia | null,
@@ -46,6 +50,9 @@ export async function startRecon(base: string, media: VideoMedia | null, arkit: 
 
 /* Builds a failed one again. The server still has its video, so nothing is sent. */
 export const retryRecon = (id: string) => api<{ job_id: string }>('POST', `/api/recon/${encodeURIComponent(id)}/retry`);
+
+/* Shows the build made with the other method. Resolves at once if there is one, else it starts one. */
+export const switchRecon = (id: string, method: BuildMethod) => api<{ job_id: string }>('POST', `/api/recon/${encodeURIComponent(id)}/method`, { method });
 
 // Retry transient status failures, never the upload. A lost connection is not a failed reconstruction.
 export function pollRecon(base: string, id: string, update: (s: ReconStatus) => void,

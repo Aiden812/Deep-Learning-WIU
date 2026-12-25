@@ -16,7 +16,9 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 from . import jobstore
@@ -26,6 +28,7 @@ DEMO_DIR = REPO / "models" / "classifier" / "demo" / "Daniel" / "Codex"
 
 
 def load_demo():
+    os.environ["DEMO_MOUTH_GATE"] = "0"      # not used here, and most of the loading time
     sys.path.insert(0, str(DEMO_DIR))
     spec = importlib.util.spec_from_file_location("daniel_demo", DEMO_DIR / "app.py")
     demo = importlib.util.module_from_spec(spec)
@@ -36,6 +39,8 @@ def load_demo():
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True, type=Path)
+    ap.add_argument("--wait", type=float, default=0,
+                    help="seconds to wait for the frames: the fast build starts this alongside picking them")
     args = ap.parse_args()
     job = args.job
     from PIL import Image  # server interpreter has PIL/torch
@@ -46,6 +51,9 @@ def main() -> int:
               file=sys.stderr)
         return 1
 
+    until = time.time() + args.wait
+    while not (job / "frames_manifest.json").is_file() and time.time() < until:
+        time.sleep(0.05)
     man = json.loads((job / "frames_manifest.json").read_text(encoding="utf-8"))
     out = {"conf": demo.DETECTOR.conf, "frames": []}
     n = len(man["frames"])
@@ -56,9 +64,9 @@ def main() -> int:
         for b in boxes:
             b.pop("image", None)
         out["frames"].append({"file": fr["file"], "i": fr["i"], "boxes": boxes})
-        if k % 10 == 0 or k == n - 1:
+        if not args.wait and (k % 10 == 0 or k == n - 1):    # two writers would clash on progress.json
             jobstore.write_progress(job, "detect", k + 1, n, "running YOLO")
-    (job / "detect_boxes.json").write_text(json.dumps(out), encoding="utf-8")
+    jobstore._atomic(job / "detect_boxes.json", json.dumps(out))    # the fast build waits for this file
     return 0
 
 

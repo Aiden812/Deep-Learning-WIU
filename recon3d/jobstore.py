@@ -12,6 +12,7 @@ below); the orchestrator reads meta/progress to answer /api/recon/{id}/status.
   <job>/out/model.ply out/depth/NNNN.npy out/metrics.json
   <job>/out/boxes.json out/result.json
   <job>/logs/<stage>.log        full stdout/stderr of each stage subprocess
+  <job>/kept/<method>/          the build made with the other method, see put_aside
 """
 from __future__ import annotations
 
@@ -87,10 +88,60 @@ def slim(d: Path) -> None:
             p.unlink(missing_ok=True)
 
 
+# ---------- the fast and the thorough build of one upload ----------
+# A job shows one of them. The other, if it was built too, waits in kept/<method>/.
+
+METHODS = ("fast", "detailed")
+_OF_BUILD = ("fast", "pipeline", "stage", "started_at", "finished_at")   # what meta.json says about one build
+
+
+def method(meta: dict) -> str:
+    return "preview" if meta.get("mode") == "preview" else "fast" if meta.get("fast") else "detailed"
+
+
+def methods(d: Path, meta: dict) -> dict:
+    """For the switch between them: which one is shown, which are ready, and whether the upload is
+    still here to build from."""
+    ready = {m for m in METHODS if (d / "kept" / m / "meta.json").is_file()}
+    if meta.get("status") == "done":
+        ready.add(method(meta))
+    return {"current": method(meta), "ready": sorted(ready),
+            "can_build": (d / "video.mp4").is_file() or (d / "arkit").is_dir()}
+
+
+def put_aside(d: Path) -> None:
+    """Keeps the finished build, so that switching back to it is instant."""
+    meta = read_meta(d)
+    if meta.get("status") != "done" or method(meta) not in METHODS:
+        return
+    to = d / "kept" / method(meta)
+    shutil.rmtree(to, ignore_errors=True)
+    to.mkdir(parents=True)
+    (d / "out").rename(to / "out")
+    if (d / "progress.json").is_file():
+        (d / "progress.json").replace(to / "progress.json")
+    _atomic(to / "meta.json", json.dumps({k: meta.get(k) for k in _OF_BUILD}))     # last: it marks it complete
+
+
+def bring_back(d: Path, name: str) -> bool:
+    """Shows a build that was put aside. False when there is none."""
+    kept = d / "kept" / name
+    if not (kept / "meta.json").is_file():
+        return False
+    meta = json.loads((kept / "meta.json").read_text(encoding="utf-8"))
+    shutil.rmtree(d / "out", ignore_errors=True)
+    (kept / "out").rename(d / "out")
+    if (kept / "progress.json").is_file():
+        (kept / "progress.json").replace(d / "progress.json")
+    write_meta(d, status="done", mode="detailed", error=None, fallback_reason=None, **meta)
+    shutil.rmtree(kept, ignore_errors=True)
+    return True
+
+
 def reset(d: Path) -> None:
     """Back to just the upload, to build it again under the same id."""
     for p in d.iterdir():
-        if p.name in ("video.mp4", "arkit", "meta.json", KEEP):
+        if p.name in ("video.mp4", "arkit", "meta.json", "kept", KEEP):
             continue
         shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
     (d / "frames").mkdir(exist_ok=True)
@@ -160,6 +211,7 @@ def status(job_dir: Path) -> dict:
     prog = read_progress(job_dir)
     if prog and meta.get("status") == "running":
         out["progress"] = prog
+    out["methods"] = methods(job_dir, meta) if config.surface_ready() else None
     res = read_result(job_dir)
     if res is not None:
         out["result"] = res

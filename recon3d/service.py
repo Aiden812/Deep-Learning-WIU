@@ -5,6 +5,7 @@ first request so import is side-effect-free.
 
   POST /api/recon                 multipart: files=<one video>, arkit=<zip, optional>
   POST /api/recon/{job_id}/retry  builds a failed job again from its own upload
+  POST /api/recon/{job_id}/method {"method": "fast"|"detailed"}: shows that build, making it first if needed
   GET  /api/recon/{job_id}/status {"status": queued|running|done|failed, "stage", "progress",
                                    "result"?, "error"?, "elapsed_s"?}
   GET  /recon-assets/{job_id}/viewer       the 3D viewer page
@@ -16,14 +17,16 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
 import zipfile
 from pathlib import Path
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from . import config, jobstore, orchestrator
 
@@ -47,7 +50,7 @@ async def recon_start(files: list[UploadFile] = File(default=[]),
                       mode: Annotated[str, Form()] = "") -> dict:
     mode = mode.strip().lower() or "preview"
     if mode not in ("preview", "detailed", "fast"):
-        raise HTTPException(400, "Choose preview or detailed reconstruction.")
+        raise HTTPException(400, "Choose a preview, fast or detailed reconstruction.")
     _ensure_worker()
     videos = [f for f in (files or []) if f.filename]
     if len(videos) > 1:
@@ -104,12 +107,12 @@ async def recon_start(files: list[UploadFile] = File(default=[]),
     return {"job_id": job.name}
 
 
-def start_from(video: Path) -> str:
-    """A detailed build of a video that is already on this server. Returns the job id."""
+def start_from(video: Path, fast: bool = False) -> str:
+    """A build of a video that is already on this server. Returns the job id."""
     _ensure_worker()
     job = jobstore.new_job()
     shutil.copyfile(video, job / "video.mp4")
-    jobstore.write_meta(job, has_arkit=False, video_bytes=video.stat().st_size, mode="detailed", fast=False, client=None)
+    jobstore.write_meta(job, has_arkit=False, video_bytes=video.stat().st_size, mode="detailed", fast=fast, client=None)
     orchestrator.enqueue(job)
     return job.name
 
@@ -122,6 +125,40 @@ async def recon_retry(job_id: str) -> dict:
     if jobstore.read_meta(job).get("status") == "failed":  # otherwise it is already on its way, or done
         _ensure_worker()
         jobstore.reset(job)
+        orchestrator.enqueue(job)
+    return {"job_id": job.name}
+
+
+class Method(BaseModel):
+    method: Literal["fast", "detailed"]
+
+
+_switching = threading.Lock()
+
+
+@_router.post("/api/recon/{job_id}/method")
+def recon_method(job_id: str, body: Method) -> dict:
+    job = jobstore.job_dir(job_id)
+    if job is None:
+        raise HTTPException(404, "That 3D view is no longer on the server.")
+    with _switching:
+        meta = jobstore.read_meta(job)
+        if meta.get("status") in ("queued", "running"):
+            raise HTTPException(409, "This 3D view is still being built. Switch when it is done.")
+        now = jobstore.methods(job, meta)
+        if meta.get("status") == "done" and now["current"] == body.method:
+            return {"job_id": job.name}
+        if body.method not in now["ready"] and not now["can_build"]:
+            raise HTTPException(404, "That video is no longer on the server, so it can't be built again.")
+        try:
+            jobstore.put_aside(job)
+            if jobstore.bring_back(job, body.method):
+                return {"job_id": job.name}
+        except OSError:       # Windows: someone is downloading the model this moment
+            raise HTTPException(409, "The 3D view is in use. Try again in a moment.")
+        _ensure_worker()
+        jobstore.reset(job)
+        jobstore.write_meta(job, mode="detailed", fast=body.method == "fast")
         orchestrator.enqueue(job)
     return {"job_id": job.name}
 
@@ -233,4 +270,7 @@ def attach(app) -> dict:
         app.mount("/recon-static", _NoCacheStatic(directory=config.VIEWER_DIR), name="recon-static")
     config.JOBS_ROOT.mkdir(parents=True, exist_ok=True)
     orchestrator.fail_interrupted()
-    return {"recon": True, "trainer": config.TRAINER, "max_views": config.MAX_VIEWS}
+    if config.WARM_UP and config.surface_ready():
+        _ensure_worker()      # it prepares the graphics card while there is nothing to build
+    return {"recon": True, "trainer": config.TRAINER, "max_views": config.MAX_VIEWS,
+            "fast": config.surface_ready()}

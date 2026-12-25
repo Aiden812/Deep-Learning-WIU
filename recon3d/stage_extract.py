@@ -152,8 +152,10 @@ def extract_arkit(job: Path) -> dict | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True, type=Path)
-    args = ap.parse_args()
-    job = args.job
+    return run(ap.parse_args().job)
+
+
+def run(job: Path) -> int:
     if (job / "arkit" / "manifest.jsonl").exists():
         man = extract_arkit(job)
     else:
@@ -164,7 +166,7 @@ def main() -> int:
             cap.release()
     if man is None:
         return 1
-    (job / "frames_manifest.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
+    jobstore._atomic(job / "frames_manifest.json", json.dumps(man, indent=1))   # the detector may be waiting for it
     n_arkit = sum(1 for f in man["frames"] if f.get("depth_file"))
     jobstore.write_progress(job, "extract", 1, 1,
                             f"{len(man['frames'])} frames ({man['backend']}"

@@ -90,6 +90,19 @@ TEXTURE = _num("RECON_TEXTURE", 4096, int)
 SEGMENTER = Path(os.environ.get("RECON_SEGMENTER", str(RECON_DIR / "bin" / "models" / "selfie_multiclass.tflite")))
 
 
+# The fast build (stage_fast.py): what it asks for less of. As environment for its process, so
+# that the settings above are the only ones the stages read.
+FAST = {"RECON_MAX_VIEWS": os.environ.get("RECON_FAST_VIEWS", "40"),
+        "RECON_DEPTH_SIDE": os.environ.get("RECON_FAST_DEPTH_SIDE", "700"),
+        "RECON_SURFACE_RES": os.environ.get("RECON_FAST_SURFACE_RES", "420"),
+        "RECON_SURFACE_FACES": os.environ.get("RECON_FAST_FACES", "60000"),
+        "RECON_TEXTURE": os.environ.get("RECON_FAST_TEXTURE", "4096")}
+# The driver converts PyTorch's kernels for the card on first use: 20 s in every build, unless
+# the converted ones are kept.
+WARM_UP = os.environ.get("RECON_WARM_UP", "1") != "0"    # fill it when the server starts, see warm_up.py
+CUDA_CACHE = Path(os.environ.get("CUDA_CACHE_PATH") or RECON_DIR / ".appdata" / "cuda-cache")
+
+
 def surface_ready() -> bool:
     """The surface pipeline runs: switched on and its depth model is on disk."""
     return SURFACE and DA3_SRC.is_dir() and (DA3_WEIGHTS / "model.safetensors").is_file()

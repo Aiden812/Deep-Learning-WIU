@@ -6,6 +6,11 @@ import { Enter, Press } from './motion';
 import { ReconSteps } from './ReconSteps';
 
 export type ReconSectionProps = { apiBase: string; video: VideoMedia };
+const NAMES: Record<ReconMode, { label: string; hint: string }> = {
+  fast: { label: 'Fast', hint: 'A full model with findings placed on it, usually in under a minute.' },
+  detailed: { label: 'Detailed', hint: 'The same with a little more of the fine shape. Takes 2 to 6 minutes.' },
+  preview: { label: 'Preview', hint: 'A view made of 3D points. No surface or marked findings.' },
+};
 type Phase = 'choose' | 'upload' | 'work' | 'offline' | 'failed' | 'done';
 export function Action({ label, onPress, primary = false, disabled = false }: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean }) {
   return <Press accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }} onPress={onPress}
@@ -17,7 +22,7 @@ export function Action({ label, onPress, primary = false, disabled = false }: { 
 export function ReconPanel({ apiBase, video, capture, recording = false, bundle = null, viewer }: ReconSectionProps & {
   capture?: ReactNode; recording?: boolean; bundle?: ZipMedia | null; viewer: (url: string, height: number) => ReactNode;
 }) {
-  const [mode, setMode] = useState<ReconMode>('preview');
+  const [mode, setMode] = useState<ReconMode>('fast');
   const [phase, setPhase] = useState<Phase>('choose');
   const [status, setStatus] = useState<ReconStatus | null>(null);
   const [job, setJob] = useState('');
@@ -69,20 +74,20 @@ export function ReconPanel({ apiBase, video, capture, recording = false, bundle 
       {!recording && <>
         <Text style={s.body}>Choose how to build a 3D view. Your capture is sent to the server only when you build. A 3D preview is not a screening result.</Text>
         <View style={s.choices} accessibilityRole="radiogroup" accessibilityLabel="Reconstruction mode">
-          {(['preview', 'detailed'] as const).map((key) => <Press key={key} to={0.98} accessibilityRole="radio" accessibilityState={{ checked: key === mode }}
+          {(['fast', 'detailed', 'preview'] as const).map((key) => <Press key={key} to={0.98} accessibilityRole="radio" accessibilityState={{ checked: key === mode }}
             style={({ pressed }) => [s.option, key === mode && s.selected, pressed && { opacity: 0.75 }]} onPress={() => setMode(key)}>
             <View style={[s.radio, key === mode && s.activeRadio]}>{key === mode && <View style={s.radioDot} />}</View>
-            <View style={{ flex: 1 }}><Text style={s.label}>{key === 'preview' ? 'Preview' : 'Detailed'}</Text>
-              <Text style={s.small}>{key === 'preview' ? 'A quick view made of 3D points. No surface or marked findings.' : 'Builds a fuller model and attempts to place findings. Takes longer.'}</Text></View>
+            <View style={{ flex: 1 }}><Text style={s.label}>{NAMES[key].label}</Text>
+              <Text style={s.small}>{NAMES[key].hint}</Text></View>
           </Press>)}
         </View>
         <Text style={s.small} numberOfLines={2}>Source: {bundle ? 'Recorded 3D scan' : video.name}</Text>
-        <Action primary onPress={build} label={mode === 'preview' ? 'Build preview' : 'Build detailed model'} />
+        <Action primary onPress={build} label={mode === 'preview' ? 'Build preview' : 'Build model'} />
       </>}
     </Enter>}
     {(phase === 'upload' || phase === 'work') && <Enter style={s.phase}>
       <View style={s.row}><ActivityIndicator size="small" color={C.check} /><Text accessibilityLiveRegion="polite" style={[s.label, {flex: 1}]}>
-        {phase === 'upload' ? 'Sending capture to the 3D server…' : !status || status.status === 'queued' ? 'Waiting for the 3D server…' : mode === 'preview' ? 'Building preview…' : 'Building detailed model…'}
+        {phase === 'upload' ? 'Sending capture to the 3D server…' : !status || status.status === 'queued' ? 'Waiting for the 3D server…' : mode === 'preview' ? 'Building preview…' : 'Building model…'}
       </Text></View>
       {!!status?.stages?.length && <ReconSteps stages={status.stages} overall={status.overall} />}
       {!status?.stages?.length && !!status?.message && <Text style={s.small}>{status.message}</Text>}
@@ -93,10 +98,10 @@ export function ReconPanel({ apiBase, video, capture, recording = false, bundle 
         : <Action label="Back to build options" onPress={() => setPhase('choose')} />}
     </Enter>}
     {phase === 'done' && <Enter style={s.phase}>
-      <Text style={s.label}>{preview ? 'Point cloud preview' : 'Detailed model'}</Text>
+      <Text style={s.label}>{preview ? 'Point cloud preview' : '3D model'}</Text>
       <Text style={s.body}>{preview ? `${status?.result?.point_count ? status.result.point_count.toLocaleString() + ' points. ' : ''}Gaps are expected. This preview does not mark screening findings.` : 'Drag to rotate and pinch or scroll to zoom. Markers, when available, are approximate.'}</Text>
       {viewer(url, height)}
-      {preview && <Action label="Choose a detailed build" onPress={() => { setMode('detailed'); setPhase('choose'); }} />}
+      {preview && <Action label="Choose a full build" onPress={() => { setMode('fast'); setPhase('choose'); }} />}
     </Enter>}
   </View>;
 }

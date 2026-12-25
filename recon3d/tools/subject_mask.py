@@ -8,6 +8,7 @@ only at these pixels. Hair and clothes are left out as well: they move on their 
 from __future__ import annotations
 
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -41,7 +42,7 @@ def from_classes(c: np.ndarray) -> np.ndarray:
     return out * 255
 
 
-def build(frames_dir: Path, files: list[str], out_dir: Path) -> bool:
+def build(frames_dir: Path, files: list[str], out_dir: Path, workers: int = 1) -> bool:
     """Write out_dir/<file>.png (the name COLMAP expects) for every frame. False, and no masks,
     when there is no person in most of the clip: then the whole picture is the subject."""
     if not config.SEGMENTER.is_file():
@@ -52,13 +53,20 @@ def build(frames_dir: Path, files: list[str], out_dir: Path) -> bool:
     opts = vision.ImageSegmenterOptions(
         base_options=BaseOptions(model_asset_buffer=config.SEGMENTER.read_bytes()),
         output_category_mask=True)
-    masks = []
-    with vision.ImageSegmenter.create_from_options(opts) as seg:
-        for f in files:
-            im = cv2.imread(str(frames_dir / f))
-            r = seg.segment(mp.Image(image_format=mp.ImageFormat.SRGB,
-                                     data=cv2.cvtColor(im, cv2.COLOR_BGR2RGB)))
-            masks.append(from_classes(r.category_mask.numpy_view().reshape(im.shape[:2]).copy()))
+
+    def some(part: list[str]) -> list[np.ndarray]:
+        out = []
+        with vision.ImageSegmenter.create_from_options(opts) as seg:
+            for f in part:
+                im = cv2.imread(str(frames_dir / f))
+                r = seg.segment(mp.Image(image_format=mp.ImageFormat.SRGB,
+                                         data=cv2.cvtColor(im, cv2.COLOR_BGR2RGB)))
+                out.append(from_classes(r.category_mask.numpy_view().reshape(im.shape[:2]).copy()))
+        return out
+
+    size = -(-len(files) // workers)
+    with ThreadPoolExecutor(workers) as pool:
+        masks = sum(pool.map(some, [files[i:i + size] for i in range(0, len(files), size)]), [])
     share = np.array([(m > 0).mean() for m in masks])
     if np.median(share) < 0.12:
         return False
