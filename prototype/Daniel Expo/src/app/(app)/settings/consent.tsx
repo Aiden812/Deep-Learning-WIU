@@ -30,7 +30,7 @@ export default function Permissions() {
         <>
           {error && <Message tone="error">{error}</Message>}
           <Card narrow={layout.narrow} style={{ gap: 18 }}>
-            <Toggle on={history} label={HISTORY_TEXT} hint="Keeps each result and one photo in your history until you delete them." disabled={busy || !check}
+            <Toggle on={history} label={HISTORY_TEXT} hint="Keeps each result with its photos, videos and 3D views in your history until you delete them." disabled={busy || !check}
               onPress={() => change({ history: !history })} />
             <T size={15} color={C.ink2}>When this is off, you still see each result and can choose to save it. Results you already saved stay until you delete them, in Your saved data.</T>
           </Card>

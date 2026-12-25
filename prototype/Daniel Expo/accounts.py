@@ -42,7 +42,7 @@ PREFS = {
 
 # Which terms people accepted. Change it here and in src/components/Consent.tsx whenever
 # src/app/terms.tsx changes what is collected or why: everyone is asked again before their next check.
-CONSENT_VERSION = "2026-12-25"
+CONSENT_VERSION = "2026-12-25.4"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -70,6 +70,12 @@ CREATE TABLE IF NOT EXISTS screenings (
   has_photo INTEGER NOT NULL DEFAULT 0,
   UNIQUE (user_id, client_id)
 );
+CREATE TABLE IF NOT EXISTS models (
+  job_id TEXT PRIMARY KEY,
+  screening_id TEXT NOT NULL REFERENCES screenings(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS consents (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -79,6 +85,7 @@ CREATE TABLE IF NOT EXISTS consents (
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS consents_by_user ON consents (user_id, id);
+CREATE INDEX IF NOT EXISTS models_by_screening ON models (screening_id);
 CREATE INDEX IF NOT EXISTS screenings_by_user ON screenings (user_id, created_at DESC);
 """
 

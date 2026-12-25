@@ -326,6 +326,41 @@ def _write_mini_3dgs_ply(path: Path, pts: np.ndarray, cols: np.ndarray):
         f.write(rec.tobytes())
 
 
+def test_retry_and_discard():
+    """A failed build starts again from its own upload, and a discarded one is never run or served."""
+    import asyncio
+    from recon3d import config, jobstore, orchestrator, service
+    old = config.JOBS_ROOT, orchestrator.start_worker
+    with tempfile.TemporaryDirectory() as tmp:
+        config.JOBS_ROOT = Path(tmp)
+        orchestrator.start_worker = lambda: None
+        try:
+            job = jobstore.new_job()
+            (job / "video.mp4").write_bytes(b"video")
+            (job / "out" / "points.ply").write_bytes(b"half done")
+            (job / "progress.json").write_text("{}")
+            jobstore.write_meta(job, status="running", mode="detailed")
+            jobstore.pin(job.name)
+            orchestrator._recovered = False
+            orchestrator.fail_interrupted()
+            assert jobstore.read_meta(job)["error"].startswith("interrupted")
+            queued = orchestrator._queue.qsize()
+            for _ in range(2):   # the second tap changes nothing
+                assert asyncio.run(service.recon_retry(job.name)) == {"job_id": job.name}
+            assert orchestrator._queue.qsize() == queued + 1
+            meta = jobstore.read_meta(job)
+            assert meta["status"] == "queued" and meta["error"] is None and meta["mode"] == "detailed"
+            assert (job / "video.mp4").read_bytes() == b"video" and (job / jobstore.KEEP).exists()
+            assert not (job / "out" / "points.ply").exists() and not (job / "progress.json").exists()
+            jobstore.discard(job.name)
+            assert job.exists() and jobstore.job_dir(job.name) is None
+            orchestrator._recovered = False
+            orchestrator.fail_interrupted()   # what the next start does
+            assert not job.exists()
+        finally:
+            config.JOBS_ROOT, orchestrator.start_worker = old
+
+
 def _run_stage(module: str, job: Path):
     r = subprocess.run([sys.executable, "-m", module, "--job", str(job)],
                        cwd=str(REPO), capture_output=True, text=True, timeout=300)

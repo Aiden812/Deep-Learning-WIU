@@ -25,6 +25,7 @@ os.environ["PROTO_USERDATA"] = str(TMP)
 os.environ["SMILECHECK_AI_KEY"] = ""
 os.environ["LLM_PROVIDER"] = "none"  # never call an outside AI service from a test
 os.environ.pop("PROTO_RECON_DEMO", None)
+os.environ["RECON_JOBS"] = str(TMP / "recon")  # never touch the real 3D builds
 
 
 def load_server():
@@ -254,6 +255,158 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(im.getexif()), 0)
         self.assertNotIn(b"SecretCameraMaker", photo.content)
         self.assertEqual(self.save(h).json()["id"], saved["id"], "a retry must not save twice")
+
+    TRACK = {"kind": "video", "label": "Video", "shown": True, "video": {"w": 4, "h": 3, "start": 0.5, "frames": [{"t": 0.5, "boxes": []}]}}
+
+    @staticmethod
+    def mp4() -> bytes:
+        """The boxes of a phone's MP4, with where it was filmed in both places phones put it."""
+        box = lambda kind, body: (8 + len(body)).to_bytes(4, "big") + kind + body  # noqa: E731
+        trak = box(b"trak", box(b"tkhd", b"rotation") + box(b"udta", b"+1.3521+103.8198/"))
+        moov = box(b"moov", box(b"mvhd", b"length") + trak + box(b"udta", b"+1.3521+103.8198/") + box(b"meta", b"+1.3521+103.8198/"))
+        return box(b"ftyp", b"isom") + moov + box(b"mdat", b"the pictures, udta and all")
+
+    def send_video(self, h, sid, n=0, name="clip.mp4", data=None, track=None):
+        return self.c.post(f"/api/history/{sid}/media/{n}", headers=h, data={"track": json.dumps(track or self.TRACK)},
+                           files={"file": (name, self.mp4() if data is None else data, "video/mp4")})
+
+    def test_saved_video(self):
+        _, h, _ = self.account()
+        saved = self.save(h).json()
+        self.assertEqual(saved["media"], [])
+        long = self.TRACK | {"note": "x" * 2_000_000}  # past the usual 1 MB for a text field
+        self.assertEqual(self.send_video(h, saved["id"], track=long).json()["media"], [0])
+        self.assertEqual(self.send_video(h, saved["id"], name="clip.MOV").json()["media"], [0], "a retry replaces it")
+        self.assertEqual(self.c.get("/api/history", headers=h).json()["screenings"][0]["media"], [0])
+        url = f"/api/history/{saved['id']}/media/0"
+        self.assertEqual(self.c.get(url + "/track", headers=h).json(), self.TRACK)
+        r = self.c.get(url, headers=h)
+        self.assertEqual(r.headers["content-type"], "video/quicktime")
+        self.assertEqual(len(r.content), len(self.mp4()), "offsets into the file must stay right")
+        self.assertNotIn(b"103.8198", r.content)
+        for part in (b"rotation", b"length", b"the pictures, udta and all"):
+            self.assertIn(part, r.content)
+        self.assertEqual(self.c.get(url, headers=h | {"Range": "bytes=0-3"}).status_code, 206)
+        z = zipfile.ZipFile(io.BytesIO(self.c.get(self.c.post("/api/me/export", headers=h).json()["url"]).content))
+        self.assertIn(f"media/{saved['id']}-0.mov", z.namelist())
+
+    def test_saved_photos(self):
+        import base64
+        _, h, _ = self.account()
+        sid = self.save(h).json()["id"]
+        track = {"kind": "image", "label": "Photo 2", "shown": False, "skipped": "It's too dark."}
+        self.assertEqual(self.send_video(h, sid, n=1, name="x.png", data=jpeg(), track=track).json()["media"], [1])
+        r = self.c.post(f"/api/history/{sid}/media/0", headers=h, data={
+            "track": json.dumps(track), "data": "data:image/jpeg;base64," + base64.b64encode(jpeg((720, 360))).decode()})
+        self.assertEqual(r.json()["media"], [0, 1])
+        for n, size in ((0, (720, 360)), (1, (1280, 640))):
+            photo = self.c.get(f"/api/history/{sid}/media/{n}", headers=h)
+            self.assertEqual(photo.headers["content-type"], "image/jpeg")
+            self.assertEqual(Image.open(io.BytesIO(photo.content)).size, size)
+            self.assertNotIn(b"SecretCameraMaker", photo.content)
+        self.assertEqual(self.c.get(f"/api/history/{sid}/media/1/track", headers=h).json(), track)
+        self.assertEqual(self.send_video(h, sid, n=2, data=b"not a photo", track=track).status_code, 400)
+        self.assertEqual(self.c.post(f"/api/history/{sid}/media/2", headers=h, data={"track": json.dumps(track)}).status_code, 400)
+
+    def test_saved_video_rules(self):
+        _, h, _ = self.account()
+        _, other, _ = self.account()
+        sid = self.save(h).json()["id"]
+        self.assertEqual(self.send_video(other, sid).status_code, 404)
+        self.assertEqual(self.send_video(h, sid, name="page.html").status_code, 400)
+        self.assertEqual(self.send_video(h, sid, data=b"").status_code, 400)
+        self.assertEqual(self.send_video(h, sid, n=history.MAX_MEDIA).status_code, 400)
+        self.assertEqual(self.send_video(h, sid, track=[1]).status_code, 400)
+        self.assertEqual(self.send_video(h, sid, data=b"not really an mp4").status_code, 200, "odd files are kept as they are")
+        for path in ("", "/track"):
+            self.assertEqual(self.c.get(f"/api/history/{sid}/media/0{path}", headers=other).status_code, 404)
+        self.assertEqual(self.c.get(f"/api/history/{sid}/media/0").status_code, 401)
+
+    def test_videos_are_deleted_with_their_screening(self):
+        for path, body in [("DELETE one", None), ("DELETE all", None), ("account", {"password": PASSWORD})]:
+            _, h, _ = self.account()
+            sid = self.save(h).json()["id"]
+            self.send_video(h, sid)
+            folder = next((TMP / "media").glob(f"*/{sid}"))
+            if body:
+                self.c.post("/api/me/delete", headers=h, json=body)
+            else:
+                self.c.delete(f"/api/history/{sid}" if path == "DELETE one" else "/api/history", headers=h)
+            self.assertFalse(folder.exists(), path)
+
+    # ---------------------------------------------------------- 3D views
+    def recon_on(self):
+        """3D views on, with a stand-in for the service that queues builds without running them."""
+        def start_from(video):
+            job = history.jobs.new_job()
+            (job / "video.mp4").write_bytes(video.read_bytes())
+            history.jobs.write_meta(job, status="queued", queued_at=time.time())
+            return job.name
+        history.recon = types.SimpleNamespace(start_from=start_from)
+        self.addCleanup(setattr, history, "recon", None)
+
+    def job(self, status="done", age=0):
+        job = history.jobs.new_job()
+        (job / "video.mp4").write_bytes(b"video")
+        (job / "out" / "mesh.glb").write_bytes(b"model")
+        (job / "out" / "boxes.json").write_text("{}")
+        history.jobs.write_meta(job, status=status, queued_at=time.time() - age)
+        return job
+
+    def link(self, h, sid, job, name="clip.mp4"):
+        return self.c.post(f"/api/history/{sid}/models", headers=h, json={"job_id": job.name, "name": name})
+
+    def test_saved_3d_view(self):
+        self.recon_on()
+        _, h, _ = self.account()
+        _, other, _ = self.account()
+        sid, second, theirs = self.save(h).json()["id"], self.save(h, client_id="client-0002").json()["id"], self.save(other).json()["id"]
+        job = self.job(age=9999)
+        self.assertEqual(self.link(h, sid, job).json()["models"], [{"job": job.name, "name": "clip.mp4"}])
+        self.assertEqual(self.link(h, sid, job).status_code, 200)  # a retry
+        self.assertEqual(self.link(h, second, job).status_code, 409)
+        self.assertEqual(self.link(other, theirs, job).status_code, 409)
+        self.assertEqual(self.link(other, sid, job).status_code, 404)
+        self.assertEqual(self.c.post(f"/api/history/{sid}/models", headers=h, json={"job_id": "../../photos"}).status_code, 422)
+        z = zipfile.ZipFile(io.BytesIO(self.c.get(self.c.post("/api/me/export", headers=h).json()["url"]).content))
+        self.assertEqual(z.read(f"models/{sid}-{job.name}.glb"), b"model")
+        # The clean-up keeps it and drops one nobody saved.
+        loose = self.job(age=9998)
+        history.jobs.gc_jobs(keep=0)
+        self.assertFalse(loose.exists())
+        self.assertTrue((job / "out" / "mesh.glb").is_file() and (job / "out" / "boxes.json").is_file())
+        self.assertFalse((job / "video.mp4").exists())
+        self.c.delete(f"/api/history/{second}", headers=h)
+        self.assertTrue(job.exists())
+        self.c.delete(f"/api/history/{sid}", headers=h)
+        self.assertFalse(job.exists())
+
+    def test_3d_views_go_with_history_and_account(self):
+        self.recon_on()
+        for method, path, body in (("DELETE", "/api/history", None), ("POST", "/api/me/delete", {"password": PASSWORD})):
+            _, h, _ = self.account()
+            sid = self.save(h).json()["id"]
+            done, busy = self.job(), self.job("running")
+            for job in (done, busy):
+                self.assertEqual(self.link(h, sid, job).status_code, 200)
+            history.recon = None  # also while 3D views are off
+            self.assertEqual(self.c.request(method, path, headers=h, json=body).status_code, 200)
+            self.recon_on()
+            self.assertFalse(done.exists())
+            self.assertTrue(busy.exists())  # the worker is still writing there
+            self.assertIsNone(history.jobs.job_dir(busy.name))
+
+    def test_3d_view_from_a_saved_video(self):
+        _, h, _ = self.account()
+        sid = self.save(h).json()["id"]
+        self.send_video(h, sid, name="clip.mp4", data=self.mp4())
+        build = lambda: self.c.post(f"/api/history/{sid}/models/build", headers=h)  # noqa: E731
+        self.assertEqual(build().status_code, 503)
+        self.recon_on()
+        first = build().json()["models"]
+        self.assertEqual(len(first), 1)
+        self.assertEqual(build().json()["models"], first)  # not twice
+        self.assertTrue((history.jobs.job_dir(first[0]["job"]) / history.jobs.KEEP).exists())
 
     def test_save_rules(self):
         _, h, _ = self.account()

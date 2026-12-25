@@ -5,17 +5,18 @@ matching runs. Poses convert ARKit c2w -> COLMAP w2c; the init cloud is LiDAR de
 unprojected through the calibrated poses (this is what makes the LiDAR path robust where
 COLMAP dies: wet, textureless enamel). Metric scale.
 
-Path V (video): pycolmap SIFT + exhaustive matching + incremental mapping with a fixed
-PINHOLE model (frames are undistorted by assumption; keeps the trainer honest). Quality
-gate RECON_REG_MIN / REPROJ_MAX — failure is a documented fallback, not a crash.
+Path V (video): pycolmap SIFT on the head only (masks/), matched between nearby frames, with
+one shared camera (focal length + one radial term, "k1" in cameras.json) for the whole clip.
+Quality gate RECON_REG_MIN / REPROJ_MAX — failure is a documented fallback, not a crash.
 
-Outputs: out/cameras.json, out/points.ply, out/colmap/{cameras,images,points3D}.txt,
-out/pose_metrics.json.
+Outputs: out/cameras.json, out/points.ply, out/tracks.npz (which frame saw which point),
+out/colmap/{cameras,images,points3D}.txt, out/pose_metrics.json, masks/<frame>.png.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -50,8 +51,7 @@ def _w2c_qt(im) -> tuple[list, list]:
 
 
 def _camera_params(cam) -> tuple[float, float, float, float]:
-    """(fx, fy, cx, cy) from any COLMAP model we accept (no distortion handling:
-    extract_features is forced to PINHOLE/SIMPLE_PINHOLE, so this is exact)."""
+    """(fx, fy, cx, cy) from any COLMAP model we accept (k1 is read separately)."""
     p = [float(x) for x in cam.params]
     model = str(getattr(cam, "model", "")).upper()
     if "SIMPLE" in model:
@@ -134,79 +134,85 @@ def poses_arkit(job: Path, man: dict) -> int:
 
 # ---------- Path V: pycolmap ----------
 
+def _solve(job: Path, files: list[str], masks: Path | None, single: bool, exhaustive: bool):
+    """Features -> matches -> cameras. Returns the reconstruction with most frames, or None."""
+    import pycolmap as pc
+    frames_dir = job / "frames"
+    work = job / "colmap"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    db = str(work / "database.db")
+
+    jobstore.write_progress(job, "poses", 0.1, 1, "finding details to follow")
+    ro = pc.ImageReaderOptions()
+    # One phone, one lens: a single camera for the clip. Left to itself COLMAP gives every
+    # frame its own focal length, and each error in one is answered by a wrong depth.
+    ro.camera_model = "SIMPLE_RADIAL" if single else "SIMPLE_PINHOLE"
+    if masks is not None:
+        ro.mask_path = str(masks)
+    xo = pc.FeatureExtractionOptions()
+    xo.max_image_size = config.FRAME_SIDE
+    xo.sift.max_num_features = 6000
+    xo.sift.peak_threshold = 0.002           # skin and enamel have little contrast
+    xo.sift.estimate_affine_shape = True     # and are seen at a slant
+    xo.sift.domain_size_pooling = True
+    pc.extract_features(db, str(frames_dir), image_names=files, camera_mode=pc.CameraMode.SINGLE,
+                        reader_options=ro, extraction_options=xo)
+
+    jobstore.write_progress(job, "poses", 0.25, 1, "matching frames")
+    mo = pc.FeatureMatchingOptions()
+    mo.guided_matching = True
+    if exhaustive or len(files) <= 30:
+        pc.match_exhaustive(db, mo)
+    else:
+        po = pc.SequentialPairingOptions()
+        po.overlap = 12
+        po.quadratic_overlap = True          # and 16, 32, 64... frames apart
+        pc.match_sequential(db, mo, po)
+
+    jobstore.write_progress(job, "poses", 0.5, 1, "solving the camera path")
+    o = pc.IncrementalPipelineOptions()
+    o.random_seed = 0
+    o.max_num_models = 5
+    o.mapper.init_min_tri_angle = 8          # a clip moves slowly; the default 16 may never occur
+    o.ba_global_frames_ratio = o.ba_global_points_ratio = 1.3
+    maps = pc.incremental_mapping(db, str(frames_dir), str(work), options=o)
+    return max(maps.values(), key=lambda r: len(_registered(r))) if maps else None
+
+
 def poses_colmap(job: Path, man: dict) -> int:
     try:
-        import pycolmap
+        import pycolmap  # noqa: F401
     except ImportError as e:
         print(f"ERROR: poses: pycolmap not importable in {config.RECON_PY}: {e}", file=sys.stderr)
         return 1
-
-    frames_dir = job / "frames"
-    db = job / "colmap" / "database.db"
-    out = job / "out" / "colmap"
-    db.parent.mkdir(parents=True, exist_ok=True)
-    out.mkdir(parents=True, exist_ok=True)
-
-    jobstore.write_progress(job, "poses", 0.05, 1, "features")
-    try:  # API drift across pycolmap majors: newest spelling first
-        try:  # pycolmap >= 4.x: options objects, no flat kwargs
-            ro = pycolmap.ImageReaderOptions()
-            ro.camera_model = "PINHOLE"
-            xo = pycolmap.FeatureExtractionOptions()
-            xo.max_image_size = config.FRAME_SIDE
-            pycolmap.extract_features(str(db), str(frames_dir),
-                                      reader_options=ro, extraction_options=xo)
-        except TypeError:  # pycolmap 3.x
-            try:
-                pycolmap.extract_features(str(db), str(frames_dir), camera_model="PINHOLE",
-                                          max_image_size=config.FRAME_SIDE)
-            except TypeError:
-                pycolmap.extract_features(str(db), str(frames_dir), camera_model="PINHOLE")
-    except ValueError:
-        # PINHOLE unsupported by this build: let COLMAP pick (distortion ignored downstream)
-        pycolmap.extract_features(str(db), str(frames_dir))
-    jobstore.write_progress(job, "poses", 0.25, 1, "matching")
-    mo = None
+    files = [fr["file"] for fr in man["frames"]]
+    masks = job / "masks"
+    shutil.rmtree(masks, ignore_errors=True)
+    jobstore.write_progress(job, "poses", 0.02, 1, "finding the person")
     try:
-        mo = pycolmap.MatchOptions()
-        mo.max_num_matches = 32768
-    except AttributeError:
-        try:
-            mo = pycolmap.MatchingOptions()
-            mo.max_num_matches = 32768
-        except AttributeError:
-            mo = None
-    if mo is not None:
-        try:
-            pycolmap.match_exhaustive(str(db), mo)
-        except TypeError:
-            pycolmap.match_exhaustive(str(db))
-    else:
-        pycolmap.match_exhaustive(str(db))
+        from .tools import subject_mask
+        masks = masks if subject_mask.build(job / "frames", files, masks) else None
+    except Exception as e:  # noqa: BLE001  no masks is worse, not fatal
+        print(f"poses: no subject masks: {e}")
+        masks = None
 
-    jobstore.write_progress(job, "poses", 0.45, 1, "mapping (this can take minutes)")
-    opts = None
-    for cls in ("IncrementalPipelineOptions", "MapperOptions"):
-        if hasattr(pycolmap, cls):
-            opts = getattr(pycolmap, cls)()
-            try:
-                opts.num_workers = 1
-            except AttributeError:
-                pass
+    single = config.surface_ready() or jobstore.read_meta(job).get("mode") == "preview"
+    n_frames = len(files)
+    rec, frac, mean_reproj = None, 0.0, None
+    for attempt in range(2):
+        r = _solve(job, files, masks, single, exhaustive=attempt > 0)
+        n = len(_registered(r)) / max(n_frames, 1) if r is not None else 0
+        if r is not None and n > frac:
+            errs = np.array([p.error for p in r.points3D.values() if p.error > 0])
+            rec, frac, mean_reproj = r, n, float(np.median(errs)) if len(errs) else None
+        if frac >= max(config.REG_MIN, 0.8) or n_frames <= 30:
             break
-    maps = (pycolmap.incremental_mapping(str(db), str(frames_dir), str(out), options=opts)
-            if opts is not None else
-            pycolmap.incremental_mapping(str(db), str(frames_dir), str(out)))
-    if not maps:
+        print(f"poses: {frac:.0%} of frames tracked, trying every pair")
+    if rec is None:
         print("ERROR: poses: SfM could not register any frames (video too blurry/flat?)",
               file=sys.stderr)
         return 1
-    rec = max(maps.values(), key=lambda r: len(_registered(r)))
-    n_frames = len(man["frames"])
-    reg_ids = set(_registered(rec))
-    frac = len(reg_ids) / max(n_frames, 1)
-    errs = np.array([p.error for p in rec.points3D.values() if p.error > 0])
-    mean_reproj = float(np.median(errs)) if len(errs) else None
     if frac < config.REG_MIN or (mean_reproj is not None and mean_reproj > config.REPROJ_MAX):
         print(f"ERROR: poses: only {frac:.0%} of frames tracked"
               + (f", median reproj {mean_reproj:.2f}px" if mean_reproj else "")
@@ -214,22 +220,27 @@ def poses_colmap(job: Path, man: dict) -> int:
         return 1
 
     by_name = {fr["file"]: fr for fr in man["frames"]}
-    frames = []
-    for im_id in sorted(reg_ids):
+    order = {im_id: by_name[Path(str(rec.image(im_id).name)).name]["i"] for im_id in _registered(rec)}
+    frames, obs_f, obs_p = [], [], []
+    pid = {p: k for k, p in enumerate(rec.points3D)}
+    good = {p for p, q in rec.points3D.items() if q.track.length() >= 4 and q.error < 1.5}
+    for im_id in sorted(order, key=order.get):       # capture order
         im = rec.image(im_id)
         cam = rec.camera(im.camera_id)
         name = Path(str(im.name)).name
-        fr = by_name.get(name)
-        if fr is None:
-            continue
         fx, fy, cx, cy = _camera_params(cam)
         q, t = _w2c_qt(im)
+        ids = [p.point3D_id for p in im.points2D if p.has_point3D() and p.point3D_id in good]
+        obs_f += [len(frames)] * len(ids)
+        obs_p += [pid[i] for i in ids]
         frames.append({"id": len(frames), "file": name, "width": int(cam.width),
                        "height": int(cam.height), "fx": fx, "fy": fy, "cx": cx, "cy": cy,
-                       "qvec": q, "tvec": t, "secs": fr.get("secs")})
-    frames.sort(key=lambda f: by_name[f["file"]]["i"])  # capture order
+                       "k1": float(cam.params[3]) if single else 0.0,
+                       "qvec": q, "tvec": t, "secs": by_name[name].get("secs")})
     pts = np.array([p.xyz for p in rec.points3D.values()], dtype=np.float64).reshape(-1, 3)
     rgb = np.array([p.color for p in rec.points3D.values()], dtype=np.uint8).reshape(-1, 3)
+    np.savez_compressed(job / "out" / "tracks.npz", xyz=pts, frame=np.array(obs_f, int),
+                        point=np.array(obs_p, int))
     return _finish(job, frames, pts, rgb, scale_source="arbitrary", backend="colmap",
                    registered_frac=frac, mean_reproj=mean_reproj)
 

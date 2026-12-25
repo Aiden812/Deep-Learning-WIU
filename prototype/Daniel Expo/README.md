@@ -13,7 +13,7 @@ People sign in, are guided through a check one page at a time, and keep a histor
 | --- | --- |
 | Welcome, Create account, Sign in, Reset password | Email and password. A recovery code, shown once, resets a forgotten password (no email is sent). |
 | 1 Get ready | Photo tips |
-| 2 Add photos | Upload, camera, or (web) paste and drop. The result page (step 4) then lets you look through all of them and scrub videos, until you leave or reload the app |
+| 2 Add photos | Upload, camera, or (web) paste and drop. The result page (step 4) then lets you look through all of them and scrub videos. A saved result keeps all of them; otherwise they are gone once you leave or reload the app |
 | 3 Checking | Progress, or what to do about a photo that can't be read |
 | 4 Your result | The finding, saved to history if the user chose that |
 | 5 What it means | The condition and how urgent it is |
@@ -80,7 +80,7 @@ To bake a server address into a build, set `EXPO_PUBLIC_API_URL` (for example `E
 
 3D views are on when `recon3d/.venv` exists (see `recon3d/README.md`); set `RECON=0` to turn them off.
 
-**Every video that is checked is also built into a gaussian splat model**, whatever the result. The result page shows the progress and then the model. The build continues if you leave the page, and one saved to history opens again from the same device. Videos are built one at a time. Restarting the server stops a build in progress. A guided scan is separate:
+**Every video that is checked is also built into a 3D model**, whatever the result. The result page shows the progress and then the model. The build continues if you leave the page, and one saved to history opens again on any device. If it fails, **Try again** rebuilds it from the video on the server. Videos are built one at a time. Restarting the server stops a build in progress, and editing `recon3d/*.py` in dev mode restarts it. A guided scan is separate:
 
 ```powershell
 .\run.cmd web -Rebuild   # website
@@ -106,6 +106,7 @@ Validation:
 ```bash
 npm run typecheck
 node --test tests/capture_guidance.test.mjs
+node --experimental-strip-types --test tests/photo_quality.test.mjs   # too dark, washed out, no teeth
 python -m unittest discover -s tests -p "test_*.py"   # accounts, history, costs, questions, access
 ```
 
@@ -113,14 +114,14 @@ An optional Playwright smoke check, `tests/guided_capture_browser.mjs`, runs aga
 
 ## Accounts and saved data
 
-Accounts and history live on the server, in `prototype/Daniel Expo/userdata/` (ignored by git; `PROTO_USERDATA` moves it): a SQLite database and one folder of photos per account. Back up or delete that folder to back up or reset everything.
+Accounts and history live on the server, in `prototype/Daniel Expo/userdata/` (ignored by git; `PROTO_USERDATA` moves it): a SQLite database, and for each account a folder of result photos (`photos/`) and one of everything that was added (`media/`). Back up or delete that folder to back up or reset everything.
 
 - Consent is given **at sign-up** and stored as a dated log (`consents` table). Accepting the Terms of Service covers having photos checked (required for `/api/predict`); saving results is a separate choice, asked in a pop-up after the first sign-in (off until they say yes). Accounts that haven't accepted the current terms are asked on Get ready. Either can be withdrawn under **Account > Your permissions**. The user can also save a single result from its page.
 - If you change what is collected or why, update `src/app/terms.tsx`, and `CONSENT_VERSION` in both `src/components/Consent.tsx` and `accounts.py`. Everyone is then asked again.
-- A saved screening keeps its result and **one** photo, resized to 1280 px with its metadata removed. Other photos are deleted after the check, and so are videos when 3D views are off.
+- A saved screening keeps its result and every photo and video that was added, each with its own finding and outlines. Photos are resized to 1280 px with their metadata removed. Videos keep their size and quality; the tags of MP4 and MOV files, such as the location, are blanked. The photos of results that aren't saved are deleted after the check, and so are their videos when 3D views are off.
 - Passwords and recovery codes are stored only as salted scrypt hashes, and sign-in tokens only as hashes. Repeated failed sign-ins are slowed down.
 - Photos and results are **not encrypted on disk**, and the server speaks plain HTTP, so passwords and photos can be read by others on an untrusted network. Use it on a network you trust, or put it behind HTTPS.
-- Videos made into 3D views, and their models, are kept separately by `recon3d` (the newest 20 builds), and aren't removed when someone deletes their history or account.
+- 3D views are kept by `recon3d` in `data/recon/`, with a copy of their video. Those of a saved result (`models` table) stay until it is deleted, and are then deleted with it; older ones are trimmed to just the model. Of the rest, such as guided scans and unsaved results, the newest 20 builds are kept, and they aren't removed when someone deletes their history or account. A backup of `userdata/` doesn't include the models.
 - **Smiley**, the AI chat, opens in a right-side panel from the button at the bottom right of every signed-in page. On a result page it includes that screening label. Add `SMILECHECK_AI_KEY=your-key` to the repository root `.env` (beside `.env.example`, not in the Expo folder), then restart the Python server. This selects `qwen3.8-flash-next-uncensored-radiance` with medium reasoning effort at `http://192.168.1.148:8080/v1/chat/completions`. Use only on a trusted LAN: HTTP is unencrypted. With this key, every nonempty message goes to Qwen after identifier redaction. The system prompt guides dental scope, citations and emergency advice; replies are not independently screened and can be wrong or delayed. Without this key the existing `LLM_PROVIDER` configuration applies. Missing or unusable AI replies fall back to labelled reference excerpts where available.
 - The server checks the question and up to four previous exchanges for personal identifiers before sending them with the condition label and retrieved references. No photos are sent to chat. Clearing, switching screening contexts, signing out or reloading discards the in-memory conversation.
 

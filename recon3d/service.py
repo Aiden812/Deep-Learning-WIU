@@ -4,9 +4,10 @@ Both servers call this when RECON=1 (see config.enabled). The worker thread star
 first request so import is side-effect-free.
 
   POST /api/recon                 multipart: files=<one video>, arkit=<zip, optional>
+  POST /api/recon/{job_id}/retry  builds a failed job again from its own upload
   GET  /api/recon/{job_id}/status {"status": queued|running|done|failed, "stage", "progress",
                                    "result"?, "error"?, "elapsed_s"?}
-  GET  /recon-assets/{job_id}/viewer       the splat viewer page
+  GET  /recon-assets/{job_id}/viewer       the 3D viewer page
   GET  /recon-assets/{job_id}/{model.ply|boxes.json|metrics.json|out/...}
   GET  /recon-static/...                   viewer's own js/css/vendor files
 """
@@ -103,6 +104,28 @@ async def recon_start(files: list[UploadFile] = File(default=[]),
     return {"job_id": job.name}
 
 
+def start_from(video: Path) -> str:
+    """A detailed build of a video that is already on this server. Returns the job id."""
+    _ensure_worker()
+    job = jobstore.new_job()
+    shutil.copyfile(video, job / "video.mp4")
+    jobstore.write_meta(job, has_arkit=False, video_bytes=video.stat().st_size, mode="detailed", fast=False, client=None)
+    orchestrator.enqueue(job)
+    return job.name
+
+
+@_router.post("/api/recon/{job_id}/retry")
+async def recon_retry(job_id: str) -> dict:
+    job = jobstore.job_dir(job_id)
+    if job is None or not ((job / "video.mp4").is_file() or (job / "arkit").is_dir()):
+        raise HTTPException(404, "That video is no longer on the server.")
+    if jobstore.read_meta(job).get("status") == "failed":  # otherwise it is already on its way, or done
+        _ensure_worker()
+        jobstore.reset(job)
+        orchestrator.enqueue(job)
+    return {"job_id": job.name}
+
+
 def _safe_extract(zp: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zp) as z:
@@ -133,7 +156,9 @@ async def recon_status(job_id: str) -> dict:
     if st.get("status") == "done":
         res = st.get("result") or {}
         mode = st.get("mode", "detailed")
-        ply = "points.ply" if mode == "preview" else "model.ply"
+        ply = "points.ply" if mode == "preview" else (
+            "mesh.ply" if (job / "out" / "mesh.ply").exists()
+            and not (job / "out" / "model.ply").exists() else "model.ply")
         st["result"] = res | {
             "mode": mode,
             "viewer_url": f"/recon-assets/{job_id}/viewer",

@@ -26,7 +26,7 @@ export function SavePrompt() {
         <Btn label="Save my results" disabled={busy} onPress={() => answer(true)} />
       </>
     }>
-      <T color={C.ink2}>We can keep each result and one photo in your history, so you can look back and compare. They stay until you delete them.</T>
+      <T color={C.ink2}>We can keep each result with its photos, videos and 3D views in your history, so you can look back and compare. They stay until you delete them.</T>
       <T size={15} color={C.ink2}>You can change this any time in Account, under Your permissions.</T>
       {error && <Message tone="error" action={<Btn label="Not now" variant="soft" size="sm" onPress={() => setLater(true)} />}>{error}</Message>}
     </Dialog>

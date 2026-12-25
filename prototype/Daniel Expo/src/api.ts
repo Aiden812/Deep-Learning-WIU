@@ -83,24 +83,36 @@ async function send(path: string, init: RequestInit = {}, timeoutMs = 30000): Pr
   return r;
 }
 
-export async function api<T = any>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object | FormData): Promise<T> {
+export async function api<T = any>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object | FormData, timeoutMs?: number): Promise<T> {
   const form = typeof FormData !== "undefined" && body instanceof FormData;
   const r = await send(path, {
     method,
     ...(form ? { body: body as FormData } : body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
-  }, path === "/api/ask" ? 105000 : undefined);
+  }, timeoutMs ?? (path === "/api/ask" ? 105000 : undefined));
   try { return await r.json(); } catch { throw new ApiError("The server sent an answer we couldn't read.", r.status); }
 }
 
-/* A saved photo as a data: URL. Images can't carry the sign-in token on the web, so it is fetched. */
-export async function fetchPhoto(id: string, thumb: boolean): Promise<string> {
-  const blob = await (await send(`/api/history/${encodeURIComponent(id)}/photo${thumb ? "?thumb=1" : ""}`)).blob();
+const pathOf = (id: string, rest: string) => `/api/history/${encodeURIComponent(id)}/${rest}`;
+
+/* A saved picture as a data: URL. Images can't carry the sign-in token on the web, so it is fetched. */
+async function picture(path: string): Promise<string> {
+  const blob = await (await send(path)).blob();
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error("The photo couldn't be read."));
     reader.readAsDataURL(blob);
   });
+}
+export const fetchPhoto = (id: string, thumb: boolean) => picture(pathOf(id, `photo${thumb ? "?thumb=1" : ""}`));
+
+/* One of the photos or videos kept with a result. On the web a <video> can't carry the token either, so
+   it is fetched whole, which also makes scrubbing instant. Phones stream it. */
+export async function savedMedia(id: string, n: number, video: boolean): Promise<{ uri: string; headers?: Record<string, string> }> {
+  const path = pathOf(id, `media/${n}`);
+  if (!video) return { uri: await picture(path) };
+  if (Platform.OS !== "web") return { uri: serverUrl(path), headers: authHeaders() };
+  return { uri: URL.createObjectURL(await (await send(path)).blob()) };
 }
 
 export async function checkHealth(timeoutMs = 4000): Promise<boolean> {

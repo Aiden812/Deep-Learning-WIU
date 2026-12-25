@@ -42,6 +42,11 @@ STAGES = [
     ("lift", "recon3d.stage_lift", "recon", False, None),
 ]
 
+# With the surface pipeline installed (config.surface_ready) one stage replaces the splat ones.
+SURFACE_STAGES = [STAGES[0], STAGES[1], STAGES[2],
+                  ("surface", "recon3d.stage_surface", "recon", False, None), STAGES[-1]]
+SURFACE_WEIGHTS = {"extract": 0.04, "detect": 0.06, "poses": 0.45, "surface": 0.42, "lift": 0.03}
+
 # Rough wall-clock share of a full run — the demo page multiplies each stage's
 # fraction by these to render an honest overall progress bar. Skipped stages count
 # as complete (their share shrinks the remaining ones implicitly).
@@ -56,8 +61,13 @@ PREVIEW_WEIGHTS = {"extract": 0.10, "poses": 0.87, "preview": 0.03}
 
 def _plan(job_dir: Path):
     # Existing jobs predate mode selection; their ledger and fitted artifacts stay valid.
-    return ((PREVIEW_STAGES, PREVIEW_WEIGHTS) if jobstore.read_meta(job_dir).get("mode") == "preview"
-            else (STAGES, STAGE_WEIGHTS))
+    meta = jobstore.read_meta(job_dir)
+    if meta.get("mode") == "preview":
+        return PREVIEW_STAGES, PREVIEW_WEIGHTS
+    pipeline = meta.get("pipeline")   # set when the job starts, so its checklist never changes
+    if pipeline is None:
+        pipeline = "surface" if meta.get("status") in (None, "queued") and config.surface_ready() else "splat"
+    return (SURFACE_STAGES, SURFACE_WEIGHTS) if pipeline == "surface" else (STAGES, STAGE_WEIGHTS)
 
 
 def _infer_recs(job_dir: Path) -> dict:
@@ -72,6 +82,7 @@ def _infer_recs(job_dir: Path) -> dict:
         "geometry": [out / "brush_data" / "depths"],
         "train": [out / "model.ply"],
         "mesh": [out / "mesh.glb"],
+        "surface": [out / "mesh.glb"],
         "lift": [out / "result.json"],
     }
     finished = jobstore.read_meta(job_dir).get("status") == "done"
@@ -139,7 +150,9 @@ def fail_interrupted() -> None:
     if not config.JOBS_ROOT.is_dir():
         return
     for d in config.JOBS_ROOT.iterdir():
-        if d.is_dir() and jobstore.read_meta(d).get("status") in ("queued", "running"):
+        if d.is_dir() and jobstore.discarded(d):
+            jobstore.remove(d)
+        elif d.is_dir() and jobstore.read_meta(d).get("status") in ("queued", "running"):
             reason = "interrupted: the server restarted before this was finished"
             jobstore.write_meta(d, status="failed", error=reason, fallback_reason=reason, finished_at=time.time())
 
@@ -148,13 +161,16 @@ def _loop() -> None:
     while True:
         job_dir = _queue.get()
         try:
-            run_job(job_dir)
+            if not jobstore.discarded(job_dir):
+                run_job(job_dir)
         except Exception:
             jobstore.write_meta(job_dir, status="failed", error="orchestrator: " +
                                 traceback.format_exc(limit=3).replace("\n", " | "),
                                 finished_at=time.time())
         finally:
             try:
+                if jobstore.discarded(job_dir):
+                    jobstore.remove(job_dir)
                 jobstore.gc_jobs()
             except OSError:
                 pass
@@ -162,10 +178,13 @@ def _loop() -> None:
 
 def run_job(job_dir: Path) -> None:
     jobstore.write_meta(job_dir, status="running", started_at=time.time(),
-                        error=None, fallback_reason=None)
+                        error=None, fallback_reason=None,
+                        pipeline="surface" if config.surface_ready() else "splat")
     deadline = time.time() + config.JOB_TIMEOUT
     stages, _ = _plan(job_dir)
     for name, module, interp, soft, enabled in stages:
+        if jobstore.discarded(job_dir):
+            return
         if enabled is not None and not enabled():
             jobstore.write_progress(job_dir, name, 1, 1, "skipped: disabled", state="skipped")
             continue

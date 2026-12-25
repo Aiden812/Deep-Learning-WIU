@@ -32,18 +32,18 @@ export default function YourData() {
         <>
           {note && <Message tone={note.tone}>{note.text}</Message>}
           <Card style={{ padding: 10 }}>
-            <Row icon="download" title="Download my data" text="A zip file with your profile, results and photos" tail="download" onPress={download} />
+            <Row icon="download" title="Download my data" text="A zip file with your profile, results, photos, videos and 3D models" tail="download" onPress={download} />
           </Card>
           <Card style={{ padding: 10 }}>
-            <Row icon="trash-2" danger title="Delete all history" text={n ? `${n} screening${n > 1 ? "s" : ""} and their photos` : "You have no saved screenings"}
+            <Row icon="trash-2" danger title="Delete all history" text={n ? `${n} screening${n > 1 ? "s" : ""} and their photos and videos` : "You have no saved screenings"}
               onPress={() => (n ? setAsking("history") : setNote({ tone: "good", text: "There is nothing to delete." }))} />
-            <Row icon="circle-user" danger title="Delete my account" text="Removes your account, history and photos" onPress={() => setAsking("account")} />
+            <Row icon="circle-user" danger title="Delete my account" text="Removes your account, history, photos and videos" onPress={() => setAsking("account")} />
           </Card>
           <Confirm visible={asking === "history"} title="Delete all history?" action="Delete all" onClose={() => setAsking(null)}
-            text={`This deletes ${n} screening${n > 1 ? "s" : ""} and the photos from the server. It can't be undone.`}
+            text={`This deletes ${n} screening${n > 1 ? "s" : ""} and their photos, videos and 3D views from the server. It can't be undone.`}
             onConfirm={async () => { await removeAll(); setAsking(null); setNote({ tone: "good", text: "Your history was deleted." }); }} />
           <Confirm visible={asking === "account"} password title="Delete your account?" action="Delete account" onClose={() => setAsking(null)}
-            text="Your account, history and photos will be deleted from the server. It can't be undone. 3D builds are kept separately and aren't removed."
+            text="Your account, history, photos, videos and saved 3D views will be deleted from the server. It can't be undone. 3D views of guided scans and of results you didn't save are kept separately and aren't removed."
             onConfirm={async (password) => { await api("POST", "/api/me/delete", { password }); setAsking(null); forget(); }} />
         </>
       )}

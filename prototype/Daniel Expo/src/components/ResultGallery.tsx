@@ -154,7 +154,7 @@ function marksOf(frames: Frame[], reach: number): Mark[] {
 
 function VideoSlide({ slide, video, frame }: { slide: Slide; video: NonNullable<Slide["video"]>; frame: (picture: ReactNode, words?: boolean) => ReactNode }) {
   const { frames, start } = video;
-  const player = useVideoPlayer(slide.uri, (p) => { p.muted = true; });
+  const player = useVideoPlayer(slide.headers ? { uri: slide.uri, headers: slide.headers } : slide.uri, (p) => { p.muted = true; });
   const { status } = useEvent(player, "statusChange", { status: player.status });
   const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });
   const [time, setTime] = useState(start);    // where the dot is
@@ -203,7 +203,7 @@ function VideoSlide({ slide, video, frame }: { slide: Slide; video: NonNullable<
     <>
       {frame(
         <>
-          <VideoView ref={view} player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} playsInline surfaceType="textureView" accessibilityLabel={slide.label} />
+          <VideoView ref={view} player={player} style={s.video} contentFit="contain" nativeControls={false} playsInline surfaceType="textureView" accessibilityLabel={slide.label} />
           <View style={StyleSheet.absoluteFill} pointerEvents="none">
             <Svg width="100%" height="100%" viewBox={`0 0 ${video.w} ${video.h}`} preserveAspectRatio="xMidYMid meet"><Outlines w={video.w} h={video.h} boxes={boxes} /></Svg>
           </View>
@@ -257,6 +257,8 @@ function Scrubber({ time, length, marks, onSeek, onScrub }: {
 
 const s = StyleSheet.create({
   hero: { borderRadius: R.lg, overflow: "hidden", backgroundColor: C.dark, width: "100%", boxShadow: SHADOW.raise },
+  // Sized outright: on the web this is a bare <video>, which absoluteFill leaves at its own pixel size, cropped.
+  video: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%" },
   none: { flex: 1, alignItems: "center", justifyContent: "center" },
   words: { position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: 48, paddingHorizontal: 24, paddingBottom: 22 },
   count: { position: "absolute", top: 14, right: 14, paddingVertical: 5, paddingHorizontal: 12, borderRadius: 999, backgroundColor: "rgba(18,17,16,0.72)" },

@@ -3,7 +3,8 @@
 For each tracked finding (greedy IoU>=0.5 across frames, >= MIN_TRACK_VIEWS views):
 sample pixels inside each 2D box, read their depth (rendered from the trained splats, or the
 recorded LiDAR map when available), unproject to world, filter outliers by depth percentile,
-fit a PCA OBB (+-2 sigma). Metric-scale jobs clamp boxes to <= 15 mm; arbitrary-scale jobs
+fit a PCA OBB (+-2 sigma). With a surface mesh, also the area of the
+surface it covers (paint -> out/marks.json), which is what the viewer draws. Metric-scale jobs clamp boxes to <= 15 mm; arbitrary-scale jobs
 clamp relative to the arch extent. Rank by conf x sqrt(views) x viewing-angle spread, keep
 <= MAX_BOXES. Also stamps a per-Gaussian "anomaly" attribute into model.ply so the viewer can
 glow the splats near each box.
@@ -58,6 +59,10 @@ def _world_points(cam, box01, job, depth_cache, mesh=None):
         t, hit = mesh_ray.ray_cast(mesh, origins, dirs)
         if not hit.any():
             return np.zeros((0, 3), np.float32)
+        # A box over a tooth also catches some lip in front and throat behind: keep the hits
+        # around the middle distance of this view
+        lo, hi = np.percentile(t[hit], [15, 85])
+        hit &= (t >= lo) & (t <= hi)
         # world-space surface hits — same frame as unproject_pixels output, which
         # main()'s percentile cut + fit_obb + boxes.json all operate in
         return (origins[hit] + dirs[hit] * t[hit][:, None]).astype(np.float32)
@@ -75,6 +80,148 @@ def _world_points(cam, box01, job, depth_cache, mesh=None):
     return geometry.unproject_pixels(u[ok], v[ok], z[ok], cam["fx"], cam["fy"],
                                      cam["cx"], cam["cy"], cam["qvec"], cam["tvec"]
                                      ).astype(np.float32)
+
+
+def _smooth_boundary(v, s, seen, facing):
+    """The votes as one smooth function of space instead of a value per point.
+
+    The surface jumps in depth between a lip and the teeth behind it, and folds beside the last
+    teeth are hardly seen, so the raw edge is ragged there. A low-order polynomial fitted to the
+    votes has a smooth zero surface, and where that meets the model the edge is clean. Keeps the
+    votes as they are when the fit doesn't cover the same area."""
+    core = s > 0
+    if core.sum() < 60:
+        return s
+    mid, size = v[core].mean(0), np.ptp(v[core], axis=0).max()
+    near = np.nonzero(np.linalg.norm(v - mid, axis=1) < 1.1 * size)[0]
+    z = facing / np.linalg.norm(facing)
+    flat = (v[core] - mid) - ((v[core] - mid) @ z)[:, None] * z
+    x = np.linalg.svd(flat, full_matrices=False)[2][0]
+    q = (v[near] - mid) @ np.stack([x, np.cross(z, x), z], 1)
+    q /= np.abs(q[core[near]]).max(0) + 1e-12             # the area spans -1..1 along each axis
+    px, py, pz = q.clip(-3, 3).T
+    # Rich across the area, simple in depth: the edge may lean with depth but not wiggle
+    A = np.stack([px ** i * py ** j * pz ** k for k in range(3) for i in range(7) for j in range(7)
+                  if i + j <= (6, 2, 0)[k]], 1)
+    w = seen[near] * np.where((np.abs(q[:, :2]) < 1.8).all(1), 1, 0)
+    if (w > 0).sum() < 3 * A.shape[1]:
+        return s
+    A /= np.sqrt((w[:, None] * A ** 2).sum(0) / w.sum()) + 1e-12
+    M = A.T @ (w[:, None] * A) / w.sum() + 1e-3 * np.eye(A.shape[1])
+    fit = A @ np.linalg.solve(M, A.T @ (w * s[near]) / w.sum())
+    out = np.full(len(v), -1.0)
+    out[near] = np.where((np.abs(q[:, :2]) < 1.4).all(1), fit, -1)
+    both, either = (seen * (core & (out > 0))).sum(), (seen * (core | (out > 0))).sum()
+    print(f"lift: smooth edge covers {100 * both / max(either, 1e-9):.0f}% of the voted area")
+    return out if both > 0.8 * either else s
+
+
+def paint(track, by_file, file_of, v, f) -> dict | None:
+    """The part of the surface a finding covers, to be drawn on the model like paint.
+
+    Every frame that saw the finding votes on each surface point it can see: inside its box or
+    not. The area is where the votes agree, so it belongs to the teeth themselves and is the
+    same from every side, which an outline floating in front of them is not.
+    Returns {points, faces, dist: signed distance to the edge (inside > 0), width, center,
+    half, facing}, or None when nothing is left."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    from . import mesh_ray, surface
+    n = surface.vertex_normals(v, f)
+    tri = v[f]
+    votes, seen = np.zeros(len(v)), np.zeros(len(v))
+    for i, b in track:
+        cam = by_file[file_of[i]]
+        R, eye = geometry.quat_wxyz_to_matrix(cam["qvec"]), geometry.cam_center(cam["qvec"], cam["tvec"])
+        p = (v - eye) @ R.T
+        z = np.maximum(p[:, 2], 1e-9)
+        x = p[:, :2] / z[:, None]
+        x = x * (1 + cam.get("k1", 0) * (x ** 2).sum(1, keepdims=True))
+        uv = x * [cam["fx"], cam["fy"]] + [cam["cx"], cam["cy"]]
+        ray = v - eye
+        far = np.linalg.norm(ray, axis=1)
+        cos = -(ray * n).sum(1) / far
+        look = np.nonzero((p[:, 2] > 0) & (cos > 0.1) & (uv >= 0).all(1)
+                          & (uv[:, 0] < cam["width"]) & (uv[:, 1] < cam["height"]))[0]
+        if not len(look):
+            continue
+        t, _ = mesh_ray.ray_cast(tri, np.tile(eye, (len(look), 1)), ray[look])   # 1 = this point
+        look = look[t > 0.995]
+        x0, y0, x1, y1 = np.asarray(b["box"], float) * np.array([cam["width"], cam["height"]] * 2)
+        q = uv[look]
+        inside = np.minimum.reduce([q[:, 0] - x0, x1 - q[:, 0], q[:, 1] - y0, y1 - q[:, 1]])
+        soft = np.clip(inside / (0.12 * max(min(x1 - x0, y1 - y0), 1)), -1, 1)
+        votes[look] += cos[look] * soft
+        seen[look] += cos[look]
+    s = np.where(seen > 0, votes / np.maximum(seen, 1e-9), -1.0)
+    if (s > 0).any():
+        s = _smooth_boundary(v, s, seen, n[s > 0].mean(0))
+    soften = int(np.clip(0.03 * (s > 0).sum(), 1, 40))    # a small finding must not be smoothed away
+    s = surface.smooth_field(f, len(v), s, soften)
+
+    # One area without pinholes: the largest piece inside, and all but the largest outside
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    for sign in (1, -1):
+        on = s * sign > 0
+        if not on.any():
+            return None
+        k = e[on[e].all(1)]
+        _, lab = connected_components(coo_matrix((np.ones(len(k)), (k[:, 0], k[:, 1])), (len(v), len(v))), directed=False)
+        main = np.bincount(lab[on]).argmax()
+        s = np.where(on & (lab != main), -sign * 0.05, s)
+    s = surface.smooth_field(f, len(v), s, max(1, soften // 3))
+    if (s > 0).sum() < 3:
+        return None
+
+    # Votes -> distance to the edge, so the line is equally wide everywhere
+    ends = []
+    for i, j in ((0, 1), (1, 2), (2, 0)):
+        a, b = f[:, i], f[:, j]
+        cross = (s[a] > 0) != (s[b] > 0)
+        w = np.where(cross, s[a] / np.where(cross, s[a] - s[b], 1), np.nan)[:, None]
+        ends.append(v[a] + w * (v[b] - v[a]))
+    ends = np.stack(ends, 1)
+    ends = ends[np.isfinite(ends).all(2).sum(1) == 2]
+    if not len(ends):
+        return None
+    ends = ends[np.isfinite(ends).all(2)].reshape(-1, 2, 3)
+    edge = np.concatenate([ends[:, 0] + (ends[:, 1] - ends[:, 0]) * k for k in np.linspace(0, 1, 6)])
+    dist = cKDTree(edge).query(v)[0] * np.where(s > 0, 1, -1)
+
+    area = v[s > 0]
+    mid = area.mean(0)
+    axes = np.linalg.svd(area - mid, full_matrices=False)[2]
+    if np.linalg.det(axes) < 0:
+        axes[2] *= -1
+    half = np.abs((area - mid) @ axes.T).max(0)
+    width = min(0.018 * float(half.max()), 0.002 * float(np.linalg.norm(np.ptp(v, axis=0))))
+    keep = f[(dist[f] > -4 * width).any(1)]
+    pts, faces = surface.compact(np.arange(len(v)), keep)
+    face = n[s > 0].mean(0)
+    return {"points": np.round(v[pts], 5).tolist(), "faces": faces.tolist(),
+            "dist": np.round(dist[pts], 5).tolist(), "width": width,
+            "center": mid.tolist(), "half": half.tolist(),
+            "quat": geometry.quat_wxyz_from_matrix(axes.T).tolist(),
+            "facing": (face / max(np.linalg.norm(face), 1e-9)).tolist()}
+
+
+def merge_same(boxes: list) -> list:
+    """The tracker can start a second track on a finding it already follows. Boxes come best
+    first; one of the same kind, place and rough size as a better one adds its frames to it."""
+    out = []
+    for b in boxes:
+        s = max(b["half_extents"])
+        for a in out:
+            sa = max(a["half_extents"])
+            if (a["class"] == b["class"] and min(s, sa) > 0.5 * max(s, sa)
+                    and np.linalg.norm(np.subtract(a["center"], b["center"])) < 0.6 * max(s, sa)):
+                a["frames"] = sorted(set(a["frames"]) | set(b["frames"]))
+                a["n_views"] = len(a["frames"])
+                break
+        else:
+            out.append(b)
+    return out
 
 
 def _tracks(detect, min_views):
@@ -132,6 +279,9 @@ def main() -> int:
         from . import mesh_ray
         mesh = mesh_ray.load_mesh(job / "out" / "mesh.ply")
         if mesh is not None:
+            pv, pf = mesh_ray.read_ply(job / "out" / "mesh.ply")
+            verts = np.stack([pv["x"], pv["y"], pv["z"]], 1).astype(np.float64)
+            faces = np.asarray(pf).astype(np.int64)
             print(f"lift: ray-casting onto TSDF mesh ({len(mesh)} triangles)")
     except Exception as e:
         print(f"lift: mesh unavailable ({e}), using depth unprojection")
@@ -159,13 +309,25 @@ def main() -> int:
         if not pts:
             continue
         P = np.concatenate(pts, 0)
-        lo, hi = np.percentile(P[:, 2], [15, 85])  # depth-outlier cut: specular spikes
-        P = P[(P[:, 2] >= lo) & (P[:, 2] <= hi)]
+        if mesh is None:
+            lo, hi = np.percentile(P[:, 2], [15, 85])  # depth-outlier cut: specular spikes
+            P = P[(P[:, 2] >= lo) & (P[:, 2] <= hi)]
+        else:  # views that landed elsewhere (a wrong match, or a grazing look past the lip)
+            r = np.linalg.norm(P - np.median(P, 0), axis=1)
+            P = P[r <= 2.5 * np.median(r) + 1e-12]
         if len(P) < 30:
             continue
         obb = geometry.fit_obb(P)
         span = 2 * np.array(obb["half"])
-        if metric:
+        mark = None
+        if mesh is not None:
+            try:
+                mark = paint(tr, by_file, file_of, verts, faces)
+            except Exception as e:  # noqa: BLE001 - the plain box still marks the place
+                print(f"lift: could not paint {tr[0][1]['class']}: {e}")
+        if mark:                    # measured on the surface: the size needs no clamp
+            obb = {"center": mark["center"], "half": mark["half"], "quat": mark["quat"]}
+        elif metric:
             if span.max() > config.BOX_MAX_M:
                 scale = config.BOX_MAX_M / span.max()
                 obb["half"] = (np.array(obb["half"]) * scale).tolist()
@@ -185,15 +347,21 @@ def main() -> int:
             "score": round(_score(tr, bins), 4), "n_views": len({i for i, _ in tr}),
             "frames": sorted({int(i) for i, _ in tr}),
             "metric": bool(metric),
+            "mark": mark,
         })
     boxes_out.sort(key=lambda b: -b["score"])
-    boxes_out = boxes_out[: config.MAX_BOXES]
+    boxes_out = merge_same(boxes_out)[: config.MAX_BOXES]
     for i, b in enumerate(boxes_out, 1):
         b["id"] = i
 
+    # The painted areas are large and only the viewer needs them: a file of their own, by box id
+    marks = {b["id"]: b.pop("mark") for b in boxes_out}
+    (job / "out" / "marks.json").write_text(json.dumps(
+        {k: {n: m[n] for n in ("points", "faces", "dist", "width", "facing")} for k, m in marks.items() if m}),
+        encoding="utf-8")
     (job / "out" / "boxes.json").write_text(json.dumps(
-        {"scale_source": cams.get("scale_source", "arbitrary"), "boxes": boxes_out},
-        indent=1), encoding="utf-8")
+        {"scale_source": cams.get("scale_source", "arbitrary"), "painted": any(marks.values()),
+         "boxes": boxes_out}, indent=1), encoding="utf-8")
 
     _stamp_anomaly(job, boxes_out)
 

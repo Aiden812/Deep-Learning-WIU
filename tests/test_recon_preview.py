@@ -56,6 +56,25 @@ def test_preview_rejects_invalid_or_unmeasured_points():
             assert not (out / "result.json").exists()
 
 
+def test_plan_follows_the_pipeline_a_job_ran_with():
+    from unittest.mock import patch
+    from recon3d import config
+    surface = ["extract", "detect", "poses", "surface", "lift"]
+    keys = lambda job: [step[0] for step in orchestrator._plan(job)[0]]  # noqa: E731
+    with tempfile.TemporaryDirectory() as td, patch.object(config, "surface_ready", lambda: True):
+        job = Path(td)
+        jobstore.write_meta(job, mode="detailed", status="queued")
+        assert keys(job) == surface
+        jobstore.write_meta(job, status="done")                  # built before the surface pipeline
+        assert "train" in keys(job)
+        jobstore.write_meta(job, pipeline="surface")
+        assert keys(job) == surface
+        with patch.object(config, "surface_ready", lambda: False):
+            assert keys(job) == surface
+        jobstore.write_meta(job, mode="preview")
+        assert keys(job) == ["extract", "poses", "preview"]
+
+
 def test_preview_plan_skips_expensive_fitting_and_preserves_legacy():
     with tempfile.TemporaryDirectory() as td:
         job = Path(td)
@@ -63,7 +82,7 @@ def test_preview_plan_skips_expensive_fitting_and_preserves_legacy():
         plan, _ = orchestrator._plan(job)
         assert [step[0] for step in plan] == ["extract", "poses", "preview"]
         for mode in ["detailed", None]:
-            jobstore.write_meta(job, mode=mode)
+            jobstore.write_meta(job, mode=mode, status="done")
             plan, _ = orchestrator._plan(job)
             assert [step[0] for step in plan] == [
                 "extract", "detect", "poses", "mask", "geometry", "train", "mesh", "lift",

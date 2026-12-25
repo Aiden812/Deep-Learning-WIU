@@ -27,6 +27,8 @@ export type Frame = { t: number; boxes: DetBox[] };
 /* One photo or video to look through on the result page. `top` is its own strongest sign, if it was flagged. */
 export type Slide = {
   kind: MediaKind; label: string; uri: string; thumb: string | null;
+  name?: string; mime?: string;
+  headers?: Record<string, string>; // a saved video on a phone, which streams it from the server
   skipped?: string;       // why it wasn't checked
   top?: { key: ConditionKey; confident: boolean };
   view?: DetView | null;
@@ -42,7 +44,7 @@ export type Result = {
   demo?: boolean;
   photoUrl?: string | null;
   view?: DetView | null;
-  /* Everything that was added, in order, for this visit only: history keeps one photo. */
+  /* Everything that was added, in order, with its own finding. */
   slides?: Slide[];
   shown?: number;         // the slide the result came from
   kicker?: string;
@@ -163,7 +165,7 @@ const strongest = (boxes: DetBox[]): DetBox | undefined => boxes.slice().sort((a
 const drawn = (boxes: DetBox[]) => (boxes.some((b) => b.confident) ? boxes.filter((b) => b.confident) : boxes);
 
 async function slideOf(out: any, m: Labelled, index: number, why?: string): Promise<Slide> {
-  const slide: Slide = { kind: m.kind, label: m.label, uri: m.uri, thumb: m.thumb };
+  const slide: Slide = { kind: m.kind, label: m.label, uri: m.uri, thumb: m.thumb, name: m.name, mime: m.mime };
   if (index < 0) return { ...slide, skipped: cap(why ?? "it couldn't be checked.") };
   const source = out.sources[index];
   if (!source.accepted) return { ...slide, skipped: cap(reasonOf(source.reasons)) };
@@ -298,7 +300,7 @@ export function demoResult(key: ConditionKey): Result {
 }
 
 /* ---------------- Saving ---------------- */
-// What history keeps: the result without its picture, which is saved separately as one photo.
+// What history keeps: the result without its pictures and videos, which are saved separately.
 // The detector's boxes are fractions of the picture, so they still line up on the smaller saved copy.
 export function toRecord(r: Result) {
   const { photoUrl: _photo, view, demo: _demo, slides: _slides, shown: _shown, ...rest } = r;
@@ -308,6 +310,48 @@ export function toRecord(r: Result) {
 export function fromRecord(record: any, photo: string | null): Result {
   const { view, ...rest } = record;
   return { ...rest, photoUrl: photo, view: view && photo ? { ...view, src: photo } : null };
+}
+
+/* What is saved beside each photo or video: all its slide needs but the file itself. `kind` is what the
+   file is, so a video that was skipped, which only keeps a still, is an image. `shown`: the result came from it. */
+export type Track = {
+  kind?: MediaKind; label: string; shown: boolean; wasVideo?: boolean; skipped?: string; top?: Slide["top"];
+  view?: Omit<DetView, "src"> | null; video?: Slide["video"];
+};
+export type SavedMedia = { track: Track; uri: string; headers?: Record<string, string> };
+export type MediaPart = { data?: string; file?: any; name: string; track: string; optional: boolean };
+
+/* One photo is already saved as the result's own picture. */
+export const hasMore = (r: Result) => !!r.slides && (r.slides.length > 1 || !!r.slides[0]?.video);
+
+/* What to send for one slide. Null when there is nothing to keep: a skipped video without a still. */
+export async function mediaPart(x: Slide, shown: boolean): Promise<MediaPart | null> {
+  const video = !!x.video;
+  // The detector's picture when there are outlines, because they are drawn for it.
+  const src = video ? x.uri : x.view?.src ?? (x.kind === "image" ? x.uri : x.thumb);
+  if (!src) return null;
+  const track: Track = {
+    kind: video ? "video" : "image", label: x.label, shown, wasVideo: x.kind === "video", skipped: x.skipped, top: x.top, video: x.video,
+    view: !video && x.view ? { w: x.view.w, h: x.view.h, boxes: x.view.boxes } : null,
+  };
+  const mime = video ? x.mime || "video/mp4" : "image/jpeg";
+  const name = !video ? "photo.jpg" : VIDEO_EXT.test(x.name ?? "") ? x.name! : `video.${/webm/.test(mime) ? "webm" : /quicktime/.test(mime) ? "mov" : "mp4"}`;
+  return {
+    name, optional: !!x.skipped,
+    ...(!video && src.startsWith("data:") ? { data: src }
+      : { file: Platform.OS === "web" ? await (await fetch(src)).blob() : { uri: src, name, type: mime } }),
+    track: JSON.stringify(track, (_k, v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v)),
+  };
+}
+
+/* A saved result with everything that was added back in place. */
+export function withMedia(r: Result, media: SavedMedia[], thumbs: (string | null)[]): Result {
+  const slides = media.map(({ track: t, uri, headers }, i): Slide => ({
+    kind: t.video || t.wasVideo ? "video" : "image", label: t.label, uri, headers, skipped: t.skipped, top: t.top, video: t.video,
+    thumb: !t.video ? uri : t.shown ? r.photoUrl ?? thumbs[i] : thumbs[i],
+    view: t.video ? (t.shown ? r.view : null) : t.view ? { ...t.view, src: uri } : null,
+  }));
+  return { ...r, slides, shown: Math.max(0, media.findIndex((v) => v.track.shown)) };
 }
 
 /* The picture to save: the one the result shows (with the detector's crop, so the boxes fit it). */

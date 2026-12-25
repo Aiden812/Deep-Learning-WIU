@@ -148,6 +148,7 @@ const STEPS = [
   { key: "geometry", name: "Estimate dense scene geometry" },
   { key: "train",    name: "Train the gaussian splat model" },
   { key: "mesh",     name: "Convert to a 3D mesh model" },
+  { key: "surface",  name: "Build the 3D surface" },
   { key: "lift",     name: "Place anomaly boxes in 3D" },
   { key: "view",     name: "View the full model" },
 ];
@@ -293,6 +294,11 @@ $("#reconnect").onclick = () => {
 };
 
 function renderStages(s) {
+  // The server picks the steps (surface or splat build): hide the ones this job doesn't have
+  if (s.stages?.length) for (const x of STEPS) {
+    if (["upload", "view"].includes(x.key)) continue;
+    $("#st_" + x.key)?.classList.toggle("hidden", !s.stages.some((g) => g.key === x.key));
+  }
   for (const st of s.stages || []) {
     const state = st.state === "failed" ? "fail" : st.state === "skipped" ? "skip" : st.state;
     const pct = st.total ? Math.min(1, (st.done || 0) / st.total) : null;
@@ -338,6 +344,7 @@ function finish(s) {
     ? `${nBox} anomaly box${nBox > 1 ? "es" : ""} placed in 3D — full model ready`
     : (res.note || "full model ready — no confident anomalies on this scan");
   $("#vif").src = url;
+  $("#aPly").classList.toggle("hidden", res.trainer === "surface");
   $("#aPly").href = res.ply_url || `/recon-assets/${jobId}/out/model.ply`;
   const glb = `/recon-assets/${jobId}/out/mesh.glb`;
   $("#aGlb").classList.add("hidden");

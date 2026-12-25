@@ -13,6 +13,7 @@ export const STAGE_LABEL: Record<string, string> = {
   geometry: "Estimating dense scene geometry",
   train: "Building the 3D model (gaussian splats)",
   mesh: "Converting it into a solid 3D mesh",
+  surface: "Building the 3D surface",
   lift: "Placing the boxes in 3D",
 };
 

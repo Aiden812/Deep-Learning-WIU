@@ -69,14 +69,16 @@ const readCameras = () => cameraData ||= meta('cameras');
 // ---------------------------------------------------------------- data
 const [result, metrics, bx] = await Promise.all(['result','metrics','boxes'].map(meta));
 const preview = result.representation === 'point_cloud' || result.mode === 'preview';
-const file = preview ? 'points.ply' : 'model.ply';
+const surfaceOnly = metrics.trainer === 'surface';   // built straight as a mesh: there are no splats
+const file = preview ? 'points.ply' : surfaceOnly ? 'mesh.glb' : 'model.ply';
 function downloadLink(filename, label) {
   const link = document.createElement('a');
   link.href = boot.base + 'out/' + filename; link.download = filename; link.textContent = label;
   $('#downloads').appendChild(link);
 }
-downloadLink(file, preview ? 'Point cloud (.ply)' : 'Gaussian model (.ply)');
+if (!surfaceOnly) downloadLink(file, preview ? 'Point cloud (.ply)' : 'Gaussian model (.ply)');
 const boxes = preview ? [] : (bx.boxes || []);
+const marks = bx.painted ? await meta('marks') : {};   // painted areas, by box id
 const scaleSrc = bx.scale_source || result.scale_source || 'arbitrary';
 $('#kind').textContent = preview ? 'Point cloud preview' : 'Detailed reconstruction';
 if (preview) chip('Sparse points from the capture. No training or annotations.');
@@ -84,6 +86,7 @@ if (metrics.backend) chip(metrics.backend === 'arkit' ? 'LiDAR + video' : 'Video
 if (metrics.registered_frac != null) chip(`${Math.round(metrics.registered_frac * 100)}% of frames tracked`);
 if (metrics.holdout_psnr) chip(`Held-out PSNR: ${metrics.holdout_psnr} dB`);
 if (metrics.n_gaussians) chip(`${metrics.n_gaussians.toLocaleString()} Gaussians`);
+if (metrics.triangles) chip(`${metrics.triangles.toLocaleString()} triangles`);
 if (metaFails) chip('Scan details could not be loaded (phone offline?). The 3D view uses the saved model files directly.');
 const sizeUnit = (v) => (scaleSrc === 'metric' ? `${Math.round(v * 1000)} mm`
                          : `${(v * 100).toFixed(0)}%`);
@@ -170,7 +173,7 @@ function orbitFrom(x, y, z) {      // stand on this side of the subject
 // ?mode=mesh never downloads a possibly huge model.ply it will not show.
 const meshProbe = preview ? Promise.resolve(false) : fetchTimeout(boot.base + 'out/mesh.glb', 8000, { method: 'HEAD' })
   .then((r) => !!r.ok).catch(() => false);
-const wantMesh = new URLSearchParams(location.search).get('mode') !== 'splat';
+const wantMesh = new URLSearchParams(location.search).get('mode') !== 'splat' || surfaceOnly;
 let meshKnown = false;        // HEAD result; resolved for real in the boot block
 let splatPts = null;
 let solidFrac = 1;   // fraction of splats with alpha >= 0.15 (fog detector)
@@ -421,21 +424,28 @@ function loadMesh() {
       const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej));
 
       gltf.scene.updateMatrixWorld(true);
+      const shells = [];
       gltf.scene.traverse((o) => {
         if (!o.isMesh) return;
         // Unlit: the colours come from the video, so the room's light is already in them.
         // Both sides: inside-the-mouth scans show walls from behind too.
         const { map, color, vertexColors } = o.material;
         o.material.dispose();
-        o.material = new THREE.MeshBasicMaterial({ map, color, vertexColors, side: THREE.DoubleSide });
+        if (map) map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        o.material = new THREE.MeshBasicMaterial({ map, color, vertexColors, side: surfaceOnly ? THREE.FrontSide : THREE.DoubleSide });
+        if (surfaceOnly) shells.push(o);
       });
+      // A face seen from inside looks like a second, inside-out face. Plain dark reads as "the back".
+      for (const o of shells) o.add(new THREE.Mesh(o.geometry, new THREE.MeshBasicMaterial({ color: 0x2b2725, side: THREE.BackSide })));
       gltf.scene.visible = false;
       scene.add(gltf.scene);                  // the single merged group we toggle
       meshGroup = gltf.scene;
       return true;
     } catch (e) {
       console.error(e);
-      notice.textContent = 'Could not open mesh.'; if (!splatStarted) startSplatLoad();
+      notice.textContent = 'Could not open mesh.';
+      if (surfaceOnly) card('Could not open this scan', 'Try reopening the viewer or download the saved model.', file);
+      else if (!splatStarted) startSplatLoad();
       meshPromise = null;                     // allow a retry on the next toggle
       return false;
     } finally {
@@ -634,37 +644,84 @@ if (new URLSearchParams(location.search).has('cam')) {
 // ---------------------------------------------------------------- boxes
 const boxGroup = new THREE.Group();
 scene.add(boxGroup);
-const labels = [];
+const labels = [], fills = [];
 let boxesBuilt = false;
 // splat-loaded, mesh-fallback and splat-failed paths all call this; boxes +
 // labels are created exactly once, sized to whichever fit landed first
 function buildBoxesOnce() { if (boxesBuilt) return; boxesBuilt = true; buildBoxes(); }
 function buildBoxes() {          // called after framing so labels get sized right
-for (const b of boxes) {
-  const c = new THREE.Color(colorFor(b.class));
-  const [hx, hy, hz] = b.half_extents;
-  const geo = new THREE.BoxGeometry(2 * hx, 2 * hy, 2 * hz);
-  const seg = new THREE.LineSegments(
-    new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: c }));
-  seg.position.fromArray(b.center);
-  const q = b.quat;                          // stored wxyz
-  seg.quaternion.set(q[1], q[2], q[3], q[0]);
-  boxGroup.add(seg);
-  const fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-    color: c, transparent: true, opacity: 0.14, depthWrite: false,
-    blending: THREE.AdditiveBlending }));
-  fill.position.copy(seg.position);
-  fill.quaternion.copy(seg.quaternion);
-  fill.visible = btns.glow?.getAttribute('aria-pressed') === 'true';                      // "glow" toggle
-  boxGroup.add(fill);
+  for (const b of boxes) {
+    const color = new THREE.Color(colorFor(b.class));
+    const center = new THREE.Vector3(...b.center), mark = marks[b.id];
+    const glow = btns.glow?.getAttribute('aria-pressed') === 'true';
+    const { mesh, edge, fill } = mark ? paintedArea(mark, color, glow) : flatOutline(b, color, glow);
+    boxGroup.add(mesh); fills.push(fill);
 
-  const label = makeLabel(b);
-  label.position.copy(seg.position).addScaledVector(worldUp, hy + fit.radius * 0.06);
-  scene.add(label);
-  label.visible = btns.labels?.getAttribute('aria-pressed') === 'true';
-  labels.push(label);
-  makeLegend(b, seg);
- }
+    const label = makeLabel(b);      // stands on the top edge of the area
+    const mid = edge.reduce((m, p) => m.add(p), new THREE.Vector3()).multiplyScalar(1 / edge.length);
+    const top = edge.reduce((m, p) => {          // the highest point, not far off the middle
+      const d = p.clone().sub(mid), h = d.dot(worldUp);
+      const score = h - 1.5 * Math.sqrt(Math.max(0, d.lengthSq() - h * h));
+      return score > m.score ? { score, p } : m;
+    }, { score: -Infinity }).p;
+    label.center.set(0.5, 0);
+    label.position.copy(top).addScaledVector(worldUp, fit.radius * 0.02);
+    scene.add(label);
+    if (mark) {                    // fade the label once the finding faces away from the viewer
+      const out = new THREE.Vector3(...mark.facing), ray = new THREE.Vector3();
+      mesh.onBeforeRender = () => {
+        const facing = ray.copy(camera.position).sub(center).normalize().dot(out);
+        label.material.opacity = Math.min(1, Math.max(0, (facing + 0.05) / 0.2));
+      };
+    }
+    label.visible = btns.labels?.getAttribute('aria-pressed') === 'true';
+    labels.push(label);
+    makeLegend(b, center);
+  }
+}
+// The finding drawn on the model itself: the triangles it covers once more, coloured along the
+// edge of the area. Being the surface, it can't slide over the teeth when the model turns.
+function paintedArea(mark, color, glow) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(mark.points.flat(), 3));
+  geo.setAttribute('dist', new THREE.Float32BufferAttribute(mark.dist, 1));
+  geo.setIndex(mark.faces.flat());
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: color }, uWidth: { value: mark.width }, uFill: { value: glow ? 0.3 : 0 } },
+    vertexShader: `attribute float dist; varying float vDist;
+      void main() { vDist = dist; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uWidth, uFill; varying float vDist;
+      void main() {
+        float px = max(fwidth(vDist), 1e-6);
+        float line = 1.0 - smoothstep(-0.5, 0.5, (abs(vDist) - max(uWidth * 0.5, px)) / px);
+        float a = max(line, uFill * smoothstep(-px, px, vDist));
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(uColor, a);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 5;
+  const near = mark.points.filter((_, i) => Math.abs(mark.dist[i]) < mark.width * 2);
+  return { mesh, edge: (near.length ? near : mark.points).map((p) => new THREE.Vector3(...p)),
+    fill: (on) => { mat.uniforms.uFill.value = on ? 0.3 : 0; } };
+}
+// Scans from before that only have a solid box: its flat middle section, drawn on top
+function flatOutline(b, color, glow) {
+  const q = new THREE.Quaternion(b.quat[1], b.quat[2], b.quat[3], b.quat[0]);   // stored wxyz
+  const [hx, hy] = b.half_extents, c = new THREE.Vector3(...b.center);
+  const at = (x, y) => new THREE.Vector3(x * hx, y * hy, 0).applyQuaternion(q).add(c);
+  const corners = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)];
+  const edge = corners.flatMap((p, i) => Array.from({ length: 12 }, (_, k) => p.clone().lerp(corners[(i + 1) % 4], k / 12)));
+  const mesh = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge, true), 96, fit.radius * 0.004, 8, true),
+    new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  mesh.renderOrder = 6;
+  const sheet = new THREE.BufferGeometry().setFromPoints(corners); sheet.setIndex([0, 1, 2, 0, 2, 3]);
+  const area = new THREE.Mesh(sheet, new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.28, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  area.visible = glow; mesh.add(area);
+  return { mesh, edge, fill: (on) => { area.visible = on; } };
 }
 function makeLabel(b) {
   const text = b.display_name;
@@ -684,7 +741,7 @@ function makeLabel(b) {
   tex.colorSpace = THREE.SRGBColorSpace;
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({
     map: tex, depthTest: false, transparent: true }));
-  const k = fit.radius * 0.11;
+  const k = fit.radius * 0.085;
   spr.scale.set(k * (cnv.width / cnv.height), k, 1);
   spr.renderOrder = 10;
   return spr;
@@ -694,7 +751,7 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
-function makeLegend(b, seg) {
+function makeLegend(b, center) {
   const el = document.createElement('button');
   el.className = 'leg';
   const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = colorFor(b.class);
@@ -702,7 +759,7 @@ function makeLegend(b, seg) {
   $('#annotations').hidden = false;
   el.onclick = () => {                       // focus: frame this box
     exitCamToOrbit(); showDetails(false); options.focus();
-    fit.center.copy(seg.position);
+    fit.center.copy(center);
     orbit.dist = Math.max(Math.hypot(...b.half_extents) * 6, 0.02);
     orbit.autorot = false;
     syncButtons(); scheduleSort();
@@ -777,7 +834,7 @@ function toggleBtn(key, label, on, onClick) {
 }
 if (boxes.length) {
   toggleBtn('labels','Labels',true,v => labels.forEach(l => l.visible = v));
-  toggleBtn('glow','Highlight',false,v => boxGroup.children.forEach(m => {if (m.isMesh) m.visible = v;}));
+  toggleBtn('glow','Highlight',false,v => fills.forEach(f => f(v)));
 }
 const auto = toggleBtn('spin','Auto-orbit',false,v => {exitCamToOrbit(); orbit.autorot=v; if (!v) scheduleSort();});
 // clean mode: cull the near-transparent haze splats. Off by default (on a
@@ -796,7 +853,7 @@ bHaze.className = 'chip';
 const paintHaze = () => { bHaze.textContent = 'Reduce haze';
   bHaze.setAttribute('aria-pressed', String(clean)); };
 bHaze.onclick = () => { clean = !clean; setClean(clean); paintHaze(); invalidate(); };
-if (!preview) { controlsEl.appendChild(bHaze); paintHaze(); }
+if (!preview && !surfaceOnly) { controlsEl.appendChild(bHaze); paintHaze(); }
 const bReset = $('#reset');
 bReset.onclick = () => {
   exitCamToOrbit(); syncButtons(); showDetails(false);
@@ -822,6 +879,7 @@ function paintViewBtn() {
 function addViewBtn() {
   if (viewBtn) return;
   downloadLink('mesh.glb', 'Surface mesh (.glb)');
+  if (surfaceOnly) return;   // nothing to switch to
   viewBtn = document.createElement('button');
   viewBtn.className = 'chip';
   viewBtn.onclick = () => setMeshMode(!meshIntent);
@@ -835,6 +893,7 @@ if (wantMesh && !preview) {
   // The (bounded) HEAD is on the critical path.
   meshKnown = await meshProbe;
   if (meshKnown) { addViewBtn(); setMeshMode(true); }
+  else if (surfaceOnly) card('Could not open this scan', 'The model file is missing or could not be reached.', file);
   else chip('No surface mesh in this scan. Showing the splats.');
 } else {
   // Splat view: never queue the model.ply download behind the mesh
@@ -842,7 +901,7 @@ if (wantMesh && !preview) {
   // appears when the probe lands.
   meshProbe.then((ok) => { meshKnown = ok; if (ok) addViewBtn(); });
 }
-if (!meshIntent) startSplatLoad();
+if (!meshIntent && !surfaceOnly) startSplatLoad();
 
 // Render only after changes (or while auto-orbit is explicitly enabled).
 function resize() {

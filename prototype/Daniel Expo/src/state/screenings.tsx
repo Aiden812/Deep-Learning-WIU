@@ -1,24 +1,27 @@
 /* The screening in progress (photos, running it) and the saved ones. Mounted only while
    someone is signed in, so signing out clears all of it. */
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, errorText, fetchPhoto } from "../api";
+import { api, ApiError, errorText, fetchPhoto, savedMedia } from "../api";
 import { isWeb } from "../components/ui";
 import type { ConditionKey } from "../data";
 import { videoThumbnail } from "../platform/media";
 import { startRecon, type VideoMedia } from "../recon";
 import {
-  demoResult, fromRecord, isCondition, labelled, predict, savedPhotoPart, toRecord,
-  type Labelled, type MediaItem, type Result, type Unclear,
+  demoResult, fromRecord, hasMore, isCondition, labelled, mediaPart, predict, savedPhotoPart, toRecord, withMedia,
+  type Labelled, type MediaItem, type Result, type SavedMedia, type Track, type Unclear,
 } from "../screening";
 import { useAuth } from "./auth";
 import { useServer, type Meta } from "./server";
 import { load, store } from "./storage";
 
-export type Saved = { id: string; created_at: number; condition: ConditionKey; has_photo: boolean; record: any };
+export type Saved = { id: string; created_at: number; condition: ConditionKey; has_photo: boolean; media?: number[]; models?: { job: string; name: string }[]; record: any };
 export type NewMedia = Omit<MediaItem, "id" | "thumb">;
 /* A result made in this visit. `savedId` is empty until the server has stored it, which it only
    does if the user saves their results or asks for this one to be saved. */
-type Fresh = { result: Result; clientId: string; savedId: string | null; error: string | null };
+type Fresh = { result: Result; clientId: string; savedId: string | null; error: string | null; sending?: Sending };
+/* Its photos and videos are sent after the result itself, which can take a while. Empty once done, or if
+   there are none. */
+type Sending = "sending" | "failed" | null;
 
 /* The 3D view of one checked video. `job` is empty until the server has the video. `video` is only
    there in the visit it was added, for trying again. */
@@ -35,11 +38,15 @@ type Screenings = {
   fresh: Record<string, Fresh>;
   /* Saves one result because the user asked to. */
   saveOne: (id: string) => Promise<void>;
-  /* The 3D views being built or finished, by result page id. */
-  models: Record<string, VideoModel[]>;
+  /* Sends the photos and videos of a saved result again, after that failed. */
+  saveMedia: (id: string) => void;
+  /* The 3D views of a result page, being built or finished: from this visit, or saved with the result. */
+  modelsOf: (id: string) => VideoModel[];
   rebuild: (key: string) => void;
   /* Starts the 3D views of a result from this visit that has none. */
   build: (id: string, videos: VideoMedia[]) => void;
+  /* The same for a saved result, from the videos the server kept with it. */
+  buildSaved: (id: string) => Promise<void>;
 
   saved: Saved[] | null;
   error: string | null;
@@ -47,13 +54,13 @@ type Screenings = {
   remove: (id: string) => Promise<void>;
   removeAll: () => Promise<void>;
   photo: (id: string, thumb: boolean) => Promise<string>;
+  mediaOf: (item: Saved) => Promise<SavedMedia[]>;
 };
 const Ctx = createContext<Screenings | null>(null);
 export const useScreenings = () => use(Ctx)!;
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 const MODELS_KEY = "smilecheck.models";
-const MODELS_KEPT = 10; // results whose 3D view this device remembers; a phone's secure store is small
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const revoke = (m: { uri: string }) => { if (isWeb && m.uri.startsWith("blob:")) URL.revokeObjectURL(m.uri); };
 
@@ -90,13 +97,14 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /* ---------------- 3D views ---------------- */
-  // Built from every checked video without asking. The server carries on if the page is left, so the
-  // job ids of saved results are remembered and their 3D view opens again from History.
+  // Built from every checked video without asking. The server carries on if the page is left. Once both
+  // the result and its video are there, the server is told they belong together, and keeps them so.
   const [models, setModels] = useState<Record<string, VideoModel[]>>({});
   const [modelsRead, setModelsRead] = useState(false);
   const modelsKey = `${MODELS_KEY}.${(user?.email ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "_")}`;
   useEffect(() => {
     let live = true;
+    // Older versions remembered them on the device only.
     load(modelsKey).then((text) => {
       if (!live) return;
       try {
@@ -108,22 +116,15 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
     });
     return () => { live = false; };
   }, [modelsKey]);
-  useEffect(() => {
-    if (!modelsRead) return;
-    const keepThese = Object.entries(models).filter(([id]) => !id.startsWith("new-"))
-      .map(([id, list]) => [id, list.filter((m) => m.job).map((m) => [m.job, m.name.slice(0, 40)])] as const)
-      .filter(([, list]) => list.length).slice(-MODELS_KEPT);
-    store(modelsKey, keepThese.length ? JSON.stringify(Object.fromEntries(keepThese)) : null);
-  }, [models, modelsRead, modelsKey]);
 
-  const uploads = useRef(new Set<AbortController>());
+  const uploads = useRef(new Map<string, AbortController>());
   useEffect(() => () => uploads.current.forEach((c) => c.abort()), []); // signing out
   const upload = useCallback(async (key: string, video: VideoMedia) => {
     const change = (x: Partial<VideoModel>) => setModels((cur) => Object.fromEntries(
       Object.entries(cur).map(([id, list]) => [id, list.map((m) => (m.key === key ? { ...m, ...x } : m))])));
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 600000);
-    uploads.current.add(ctrl);
+    uploads.current.set(key, ctrl);
     change({ job: null, error: null });
     try {
       change({ job: await startRecon(base, video, null, "detailed", ctrl.signal) });
@@ -131,7 +132,7 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
       change({ error: ctrl.signal.aborted ? "Sending the video took too long. Check your connection, then try again." : errorText(e) });
     } finally {
       clearTimeout(timer);
-      uploads.current.delete(ctrl);
+      uploads.current.delete(key);
     }
   }, [base]);
   const build = useCallback((id: string, videos: VideoMedia[]) => {
@@ -159,6 +160,42 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => { reload(); }, [reload]);
 
+  const links = useRef(new Map<string, "sending" | "refused">());
+  const [linkTries, setLinkTries] = useState(0);
+  useEffect(() => {
+    if (!saved || !modelsRead) return;
+    let waiting = false;
+    for (const [id, list] of Object.entries(models)) {
+      const row = saved.find((x) => x.id === id);
+      for (const { job, name } of row ? list : []) {
+        if (!job || row!.models?.some((x) => x.job === job) || links.current.get(job) === "refused") continue;
+        waiting = true;
+        if (links.current.has(job)) continue;
+        links.current.set(job, "sending");
+        api<Saved>("POST", `/api/history/${encodeURIComponent(id)}/models`, { job_id: job, name: name.slice(0, 80) }).then((r) => {
+          links.current.delete(job);
+          setSaved((cur) => cur?.map((x) => (x.id === id ? r : x)) ?? null);
+        }, (e) => {
+          // Gone, or not ours. Anything else, such as no connection or 3D views being off, may pass.
+          const refused = e instanceof ApiError && [400, 404, 409, 422].includes(e.status);
+          if (refused) links.current.set(job, "refused");
+          setTimeout(() => { if (!refused) links.current.delete(job); setLinkTries((n) => n + 1); }, refused ? 0 : 15000);
+        });
+      }
+    }
+    if (!waiting) store(modelsKey, null); // the server has them all now
+  }, [models, saved, modelsRead, modelsKey, linkTries]);
+
+  const modelsOf = useCallback((id: string) => {
+    const mine = models[id] ?? [];
+    const kept = saved?.find((x) => x.id === id)?.models ?? [];
+    return [...mine, ...kept.filter((k) => !mine.some((m) => m.job === k.job)).map((k) => ({ key: k.job, name: k.name, job: k.job, error: null }))];
+  }, [models, saved]);
+  const buildSaved = useCallback(async (id: string) => {
+    const row = await api<Saved>("POST", `/api/history/${encodeURIComponent(id)}/models/build`, undefined, 120000);
+    setSaved((cur) => cur?.map((x) => (x.id === id ? row : x)) ?? null);
+  }, []);
+
   const photos = useRef(new Map<string, Promise<string>>());
   const photo = useCallback((id: string, thumb: boolean) => {
     const key = `${id}${thumb ? ":thumb" : ""}`;
@@ -169,6 +206,50 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
       p.catch(() => photos.current.delete(key)); // try again next time
     }
     return p;
+  }, []);
+
+  const kept = useRef(new Map<string, Promise<SavedMedia[]>>());
+  const mediaOf = useCallback((item: Saved) => {
+    let p = kept.current.get(item.id);
+    if (!p) {
+      p = Promise.all((item.media ?? []).map(async (n) => {
+        const track = await api<Track>("GET", `/api/history/${encodeURIComponent(item.id)}/media/${n}/track`);
+        const file = await savedMedia(item.id, n, !!track.video);
+        urls.current.push(file);
+        return { track, ...file };
+      }));
+      kept.current.set(item.id, p);
+      p.catch(() => kept.current.delete(item.id)); // try again next time
+    }
+    return p;
+  }, []);
+
+  const sendMedia = useCallback(async (result: Result, clientId: string, savedId: string) => {
+    const mark = (state: Sending) => setFresh((cur) => Object.fromEntries(
+      Object.entries(cur).map(([id, f]) => [id, f.clientId === clientId ? { ...f, sending: state } : f])));
+    mark("sending");
+    try {
+      let row: Saved | null = null;
+      for (const [n, slide] of (result.slides ?? []).entries()) {
+        const part = await mediaPart(slide, n === result.shown);
+        if (!part) continue;
+        const form = new FormData();
+        form.append("track", part.track);
+        if (part.data) form.append("data", part.data);
+        else if (isWeb) form.append("file", part.file, part.name);
+        else form.append("file", part.file);
+        try {
+          row = await api<Saved>("POST", `/api/history/${encodeURIComponent(savedId)}/media/${n}`, form, 600000);
+        } catch (e) {
+          // Skipped because it couldn't be opened, so it can't be kept either.
+          if (!(part.optional && e instanceof ApiError && e.status === 400)) throw e;
+        }
+      }
+      if (row) setSaved((cur) => cur?.map((x) => (x.id === savedId ? row! : x)) ?? null);
+      mark(null);
+    } catch {
+      mark("failed");
+    }
   }, []);
 
   // Gives the id its page lives at: the saved one, so a refresh finds it again, else a temporary one.
@@ -193,8 +274,9 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
     }
     const entry = { result, clientId, savedId, error: failure };
     setFresh((cur) => ({ ...cur, [tempId]: entry, ...(savedId ? { [savedId]: entry } : {}) }));
+    if (savedId && hasMore(result)) sendMedia(result, clientId, savedId); // the page opens meanwhile
     return savedId ?? tempId;
-  }, []);
+  }, [sendMedia]);
 
   const run = useCallback(async (onProgress: (done: number, total: number | null) => void, signal: AbortSignal) => {
     setUnclear(null);
@@ -226,26 +308,35 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
     if (savedId !== id) setModels((cur) => (cur[id] ? { ...cur, [savedId]: cur[id] } : cur));
   }, [fresh, save]);
 
+  const saveMedia = useCallback((id: string) => {
+    const f = fresh[id];
+    if (f?.savedId) sendMedia(f.result, f.clientId, f.savedId);
+  }, [fresh, sendMedia]);
+
   const remove = useCallback(async (id: string) => {
+    models[id]?.forEach((m) => uploads.current.get(m.key)?.abort());
     await api("DELETE", `/api/history/${encodeURIComponent(id)}`);
     photos.current.delete(id);
     photos.current.delete(`${id}:thumb`);
+    kept.current.delete(id);
     setSaved((cur) => cur?.filter((x) => x.id !== id) ?? null);
     setFresh((cur) => Object.fromEntries(Object.entries(cur).filter(([, f]) => f.savedId !== id)));
     setModels(({ [id]: _, ...rest }) => rest);
-  }, []);
+  }, [models]);
   const removeAll = useCallback(async () => {
+    uploads.current.forEach((c) => c.abort());
     await api("DELETE", "/api/history");
     photos.current.clear();
+    kept.current.clear();
     setSaved([]);
     setFresh({});
     setModels({});
   }, []);
 
   const value = useMemo<Screenings>(() => ({
-    media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, models, rebuild, build,
-    saved, error, reload, remove, removeAll, photo,
-  }), [media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, models, rebuild, build, saved, error, reload, remove, removeAll, photo]);
+    media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, saveMedia, modelsOf, rebuild, build, buildSaved,
+    saved, error, reload, remove, removeAll, photo, mediaOf,
+  }), [media, addMedia, removeMedia, startOver, unclear, run, fresh, saveOne, saveMedia, modelsOf, rebuild, build, buildSaved, saved, error, reload, remove, removeAll, photo, mediaOf]);
   return <Ctx value={value}>{children}</Ctx>;
 }
 
@@ -258,7 +349,30 @@ export type ResultState = {
   savedId: string | null;
   savedAt: number | null;
   saveError: string | null;
+  sending?: Sending;
 };
+
+/* A saved result with all its photos and videos, which are only fetched where they can be looked through. */
+export function useSavedMedia(id: string, result: Result): { result: Result; state: "loading" | "failed" | null; retry: () => void } {
+  const { saved, mediaOf } = useScreenings();
+  const [got, setGot] = useState<{ id: string; list: SavedMedia[]; thumbs: (string | null)[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  const item = result.slides || result.demo ? undefined : saved?.find((x) => x.id === id);
+  const has = !!item?.media?.length;
+  useEffect(() => {
+    if (!item || !has) return;
+    let live = true;
+    setFailed(false);
+    mediaOf(item).then(async (list) => {
+      const thumbs = await Promise.all(list.map((v) => (isWeb && v.track.video && !v.track.shown ? videoThumbnail(v.uri) : null)));
+      if (live) setGot({ id, list, thumbs });
+    }).catch(() => live && setFailed(true));
+    return () => { live = false; };
+  }, [id, has, mediaOf, tries]);
+  const full = useMemo(() => (has && got?.id === id ? withMedia(result, got.list, got.thumbs) : result), [result, got, id, has]);
+  return { result: full, state: !has || got?.id === id ? null : failed ? "failed" : "loading", retry: () => setTries((n) => n + 1) };
+}
 
 /* What /result/<id> shows: "sample-<condition>", a result from this visit, or a saved one. */
 export function useResult(id: string): ResultState {
@@ -292,7 +406,7 @@ export function useResult(id: string): ResultState {
   if (sampleKey) return { result: sample, error: sample ? null : "There is no sample with that name.", guided: true, savedId: null, savedAt: null, saveError: null };
   if (mine) {
     const at = saved?.find((s) => s.id === mine.savedId)?.created_at ?? null;
-    return { result: mine.result, error: null, guided: true, savedId: mine.savedId, savedAt: at, saveError: mine.error };
+    return { result: mine.result, error: null, guided: true, savedId: mine.savedId, savedAt: at, saveError: mine.error, sending: mine.sending };
   }
   return {
     result: stored ? past : null, error: stored ? null : saved ? failure : error,

@@ -26,7 +26,7 @@ const STEPS: { title: string; text: string }[] = [
 const QUESTIONS: { q: string; a: string }[] = [
   { q: "Is this a diagnosis?", a: "No. It's a screening aid that points out what a photo looks like. Only a dentist can tell you what it is, and SmileCheck never suggests medicine." },
   { q: "Can it get things wrong?", a: "Yes. It learned from public photo collections, not from patients in Singapore, and poor light makes it less reliable. It can't see gum disease, so keep going for check-ups even if your photo looks healthy." },
-  { q: "What happens to my photos?", a: `${PHOTO_NOTICE} If you choose to save a result, one photo is kept with it. Your photos aren't used to train the model.` },
+  { q: "What happens to my photos?", a: `${PHOTO_NOTICE} If you choose to save a result, its photos and videos are kept with it. Your photos aren't used to train the model.` },
   { q: "Do I have to save my results?", a: "No. Saving is off unless you turn it on. You can save a single result, change your mind later, download your data, or delete everything from your account." },
   { q: "When should I skip this and get help?", a: "If you have a swollen face, heavy bleeding, an injury, or trouble breathing or swallowing. Don't wait for a photo check: call 995." },
 ];

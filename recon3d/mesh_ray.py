@@ -23,11 +23,34 @@ def load_mesh(path: Path):
     return verts[f.astype(np.int64)]
 
 
+_scene: tuple = (None, None)
+
+
+def _embree(tri, origins, dirs):
+    """The same answer from Open3D in a fraction of the time, or None when it isn't installed."""
+    global _scene
+    try:
+        import open3d as o3d
+    except ImportError:
+        return None
+    if _scene[0] is not tri:
+        sc = o3d.t.geometry.RaycastingScene()
+        sc.add_triangles(o3d.core.Tensor(tri.reshape(-1, 3).astype(np.float32)),
+                         o3d.core.Tensor(np.arange(len(tri) * 3, dtype=np.uint32).reshape(-1, 3)))
+        _scene = (tri, sc)
+    rays = np.concatenate([origins, dirs], 1).astype(np.float32)
+    t = _scene[1].cast_rays(o3d.core.Tensor(rays))["t_hit"].numpy().astype(np.float64)
+    return t, np.isfinite(t)
+
+
 def ray_cast(tri: np.ndarray, origins: np.ndarray, dirs: np.ndarray,
              chunk: int = 20000):
     """origins/dirs (P,3) world space -> (t (P,) nearest hit distance along the
     RAY (inf if none), hit (P,) bool). dirs need not be normalised (t is in
     units of |dir|; normalise before calling to get metric t)."""
+    fast = _embree(tri, origins, dirs)
+    if fast is not None:
+        return fast
     P = origins.shape[0]
     t_best = np.full(P, np.inf, np.float64)
     e1_all = tri[:, 1] - tri[:, 0]
@@ -61,9 +84,11 @@ def camera_rays(cam, uv: np.ndarray):
     R = geometry.quat_wxyz_to_matrix(cam["qvec"])          # world->cam
     Rt = R.T
     center = -Rt @ np.asarray(cam["tvec"], np.float64)     # camera centre in world
-    d = np.stack([(uv[:, 0] - cam["cx"]) / cam["fx"],
-                  (uv[:, 1] - cam["cy"]) / cam["fy"],
-                  np.ones(len(uv))], 1)
+    xd = np.stack([(uv[:, 0] - cam["cx"]) / cam["fx"], (uv[:, 1] - cam["cy"]) / cam["fy"]], 1)
+    x = xd
+    for _ in range(8 if cam.get("k1") else 0):   # undo the lens' radial term: xd = x (1 + k1 r^2)
+        x = xd / (1 + cam["k1"] * (x ** 2).sum(1, keepdims=True))
+    d = np.concatenate([x, np.ones((len(uv), 1))], 1)
     d = d @ R                                              # cam->world (R^T·d)
     n = np.linalg.norm(d, axis=1, keepdims=True)
     return np.tile(center, (len(uv), 1)), d / np.maximum(n, 1e-12)

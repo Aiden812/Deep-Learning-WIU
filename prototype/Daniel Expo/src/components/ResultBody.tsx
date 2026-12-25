@@ -1,6 +1,6 @@
 /* The result itself: the photo or drawing with the finding, and what it says in words.
    The numbers behind it are under More details. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import { conditionArt } from "../art";
 import { CLASS_ORDER, CONDITIONS } from "../data";
@@ -57,7 +57,8 @@ function Notes({ notes }: { notes: Note[] }) {
   );
 }
 
-export function ResultBody({ result: res, layout }: { result: Result; layout: Layout }) {
+/* `under` goes below the picture. */
+export function ResultBody({ result: res, layout, under }: { result: Result; layout: Layout; under?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(0); // the ring and bars fill each time they are opened, not while hidden
   const c = CONDITIONS[res.key];
@@ -75,6 +76,7 @@ export function ResultBody({ result: res, layout }: { result: Result; layout: La
       <View style={wide ? { flex: 1.25, minWidth: 0 } : undefined}>
         {res.slides && (res.slides.length > 1 || res.slides[0].video) ? <ResultGallery result={res} slides={res.slides} layout={layout} />
           : <ResultPicture result={res} layout={layout} />}
+        {under}
       </View>
       <Card narrow={layout.narrow} style={[{ gap: 22 }, wide && { flex: 1, minWidth: 0 }]}>
         <View style={s.headRow}>

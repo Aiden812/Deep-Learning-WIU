@@ -1,8 +1,8 @@
-# recon3d — 3D anomaly boxes in a gaussian splat of the mouth
+# recon3d — a 3D model of the mouth from a phone video, with findings placed on it
 
 Turns a mouth video (or an iPhone ARKit recording) into an interactive 3D view. New
 uploads default to a **point cloud preview** from registered geometry; a **detailed**
-build keeps the trained Gaussian model and approximate screening overlays. Runs next to
+build makes one clean, textured surface with approximate screening overlays. Runs next to
 the existing screening servers; nothing changes unless you turn it on.
 
 The app asks before building. Preview runs extract → poses → publish, skipping detection,
@@ -20,6 +20,10 @@ py -3.10 -m venv recon3d\.venv
 recon3d\.venv\Scripts\pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 --extra-index-url https://pypi.org/simple
 recon3d\.venv\Scripts\pip install --index-url https://docs.gsplat.studio/whl --no-deps gsplat==1.5.3+pt24cu124 packaging
 recon3d\.venv\Scripts\pip install pycolmap plyfile tqdm pillow opencv-python scikit-learn scipy jaxtyping rich ninja
+recon3d\.venv\Scripts\pip install "numpy<2" open3d scikit-image trimesh xatlas mediapipe safetensors omegaconf addict einops
+recon3d\.venv\Scripts\python recon3d\tools\get_da3.py      # surface pipeline: depth model (5.4 GB) + person segmenter
+
+# only for the older splat pipeline (RECON_SURFACE=0, or no depth model installed):
 recon3d\.venv\Scripts\python -m recon3d.tools.get_brush    # fallback trainer binary
 recon3d\.venv\Scripts\python -m recon3d.tools.get_spirula  # preferred fallback trainer binary
 
@@ -43,7 +47,7 @@ Jobs also run headless: `python -m recon3d.tools.run_job <video.mp4> [--arkit <r
 (default preview; add `--mode detailed` for a trained model). `POST /api/recon` accepts
 `mode=preview|detailed`; legacy `fast` remains detailed with 15,000 iterations.
 Outputs stay under `data/recon/<job>/`: preview uses `out/points.ply`, detailed uses
-`out/model.ply`; both publish `out/result.json`, metrics and stage logs. The viewer is
+`out/mesh.glb` (`out/model.ply` with the splat pipeline); both publish `out/result.json`, metrics and stage logs. The viewer is
 `http://<pc>:8713/recon-assets/<job>/viewer`. It opens on the cleaned surface mesh; add `?mode=splat` for the splats.
 
 Optional VGGT (feed-forward cameras/point-maps for clips too blurry for COLMAP — still
@@ -71,17 +75,48 @@ highlights and glossy teeth have no texture to track. The two paths:
   present centered. Braced, still, well-lit captures are the fix; the LiDAR path above is
   the answer for metric scale.
 
-## Pipeline (one subprocess per stage, logs under `data/recon/<job>/logs/`)
+## The surface pipeline (default)
+
+extract → detect → poses → surface → lift, about 2 to 5 minutes on an RTX 5070 Ti.
+
+1. **Only the person counts.** `tools/subject_mask.py` outlines the head in every frame. The
+   head moves against the room, so background points bend the camera path, and background
+   depth turns into debris.
+2. **One camera for the whole clip.** `stage_poses` solves a single focal length and radial
+   term. COLMAP's default gives every frame its own focal length, and those drifted by up to
+   19% within a clip, which was the main cause of the shattered flat models.
+3. **Depth that agrees between views.** `depth_model.py` runs Depth Anything 3 on ~36 sharp
+   views together, conditioned on the solved cameras. Each depth map is then scaled to the
+   triangulated points (or to LiDAR depth); in test clips the views then differed by 1% or less.
+4. **One surface.** `surface.py` fuses the depth maps (TSDF), weighted by confidence, viewing
+   angle and agreement with neighbouring views. It closes gaps no camera saw, irons out folds
+   and trims the edge to a smooth outline.
+5. **Texture from the photos.** Colour is averaged over all frames, fine detail comes from the
+   three best frames per point, so there are no exposure seams and no double teeth.
+
+What it can't do: closed gaps (behind the last teeth, deep in the throat) are a smooth guess,
+not a measurement. A tongue or jaw that moves during the clip is averaged. Scale is arbitrary
+without LiDAR.
+
+The GIANT and LARGE depth weights are **CC BY-NC 4.0**: fine for coursework, not for a
+commercial product. `RECON_DA3_MODEL=DA3-BASE` is Apache-2.0 with less detail.
+
+Knobs: `RECON_SURFACE=1`, `RECON_DA3_MODEL`, `RECON_DEPTH_VIEWS=36`, `RECON_DEPTH_SIDE=728`,
+`RECON_SURFACE_RES=640`, `RECON_SURFACE_FACES=80000`, `RECON_TEXTURE=4096`. 36 views need about
+10 GB of graphics memory; with less it retries with fewer views.
+
+## Stages (one subprocess per stage, logs under `data/recon/<job>/logs/`)
 
 | stage | what it does |
 | --- | --- |
 | `stage_extract` | sharpest ~200 frames (Laplacian blur filter), or ARKit frames + depth |
 | `stage_detect`  | the existing YOLO detector, per frame, in the server env |
 | `stage_poses`   | **path L**: ARKit poses + LiDAR-scale point cloud (metric mm). **path V**: pycolmap SfM (arbitrary scale). Gate: ≥60% of frames registered |
+| `stage_surface` | surface pipeline: depth, fusion, clean-up and texture → `out/mesh.glb`, `out/mesh.ply`. Replaces the mask, geometry, train and mesh stages below |
 | `stage_geometry`| soft (default on, spirula only): MoGe-2 per-frame depth + surface normals into the dataset (`--depth`, 1024 px) — trains the mesh-quality model and feeds TSDF fusion. `RECON_GEOMETRY=0` disables |
 | `stage_train`   | 3DGS trainer: gsplat when its wheel loads (depth loss on path L), otherwise **Spirula Studio** (preferred, `recon3d/bin/spirula/`), otherwise Brush (`recon3d/bin/brush/`); force with `RECON_TRAINER=spirula|brush|gsplat`. The spirula path trains the `meshing` preset with `--primitive 2dgs`, depth/normal supervision, distortion regularisers, haze suppression flags, and segment-masks when `masks/` exists |
 | `stage_mesh`    | soft (default on, spirula runs only): `spirula mesh --method tsdf` fuses the per-camera depths into a surface mesh → `out/mesh.ply` + `out/mesh.glb` (textured), floater culling + unseen culling; then `tools/filter_ply_by_mesh.py` keeps only splats within ~3 mean radii of the mesh (back-up saved as `model_presurf.ply`). `RECON_MESH=0` disables |
-| `stage_lift`    | IoU-tracks 2D boxes across frames → per-track 3D points — **ray-cast onto the TSDF mesh** when present (`recon3d/mesh_ray.py`, exact surface hits) else rendered/ARKit depth → PCA oriented boxes, capped at plausible tooth size, ranked by confidence × views × viewing angles; stamps an `anomaly` property onto the splat |
+| `stage_lift`    | IoU-tracks 2D boxes across frames → per-track 3D points — **ray-cast onto the TSDF mesh** when present (`recon3d/mesh_ray.py`, exact surface hits) else rendered/ARKit depth → PCA oriented boxes, capped at plausible tooth size, ranked by confidence × views × viewing angles; stamps an `anomaly` property onto the splat. With a mesh, every frame that saw a finding also votes on which surface points were in its box; that area goes to `out/marks.json` and the viewer paints it onto the model |
 | `stage_mask`    | optional (`RECON_MASK=1`): BiRefNet-lite subject masks per frame (`brush_data/masks/`) — helps when the background matters; for extreme close-ups the subject fills the frame so masks change little |
 
 The viewer uses SmileCheck's Outfit typography, warm surfaces and large touch controls.
@@ -102,7 +137,8 @@ Spirula stores downloaded models + license state under `%LOCALAPPDATA%\spirula-s
 `config.spirula_env()` redirects `APPDATA`/`LOCALAPPDATA` to `recon3d\.appdata\` for every
 spawn (the models dir must be writable; BiRefNet weights + gui.conf live there once accepted).
 
-Tests: `python tests/test_recon_unit.py` (CPU: pose maths, unprojection, IoU, OBB, tracking,
+Tests: `recon3d\.venv\Scripts\python tests/test_recon_surface.py` (fusion, hole closing, edge
+cut and texture on a synthetic ball, CPU). `python tests/test_recon_unit.py` (CPU: pose maths, unprojection, IoU, OBB, tracking,
 and extract→poses→preview / lift on a synthetic ARKit job). Also run
 `python tests/test_recon_preview.py` for mode planning, measured-point publishing,
 invalid geometry rejection and legacy detailed-job compatibility. Synthetic fixtures do

@@ -1,4 +1,4 @@
-import { authHeaders } from './api';
+import { api, authHeaders } from './api';
 
 export type VideoMedia = { uri: string; name: string; mime?: string; file?: Blob };
 export type ZipMedia = { uri: string; name: string };
@@ -43,6 +43,9 @@ export async function startRecon(base: string, media: VideoMedia | null, arkit: 
   if (typeof body?.job_id !== 'string' || !body.job_id) throw new Error('The 3D server did not return a job ID.');
   return body.job_id;
 }
+
+/* Builds a failed one again. The server still has its video, so nothing is sent. */
+export const retryRecon = (id: string) => api<{ job_id: string }>('POST', `/api/recon/${encodeURIComponent(id)}/retry`);
 
 // Retry transient status failures, never the upload. A lost connection is not a failed reconstruction.
 export function pollRecon(base: string, id: string, update: (s: ReconStatus) => void,

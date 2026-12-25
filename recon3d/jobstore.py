@@ -36,7 +36,66 @@ def new_job() -> Path:
 
 def job_dir(job_id: str) -> Path | None:
     d = (config.JOBS_ROOT / job_id).resolve()
-    return d if d.parent == config.JOBS_ROOT.resolve() and d.is_dir() else None
+    return d if d.parent == config.JOBS_ROOT.resolve() and d.is_dir() and not discarded(d) else None
+
+
+# Two marker files, so that setting one can't be undone by the worker rewriting meta.json meanwhile.
+KEEP, DISCARD = "KEEP", "DISCARD"
+
+
+def pin(job_id: str) -> bool:
+    """Keeps a job until it is discarded: someone saved the result it belongs to."""
+    d = job_dir(job_id)
+    if d is None:
+        return False
+    (d / KEEP).touch()
+    return True
+
+
+def discarded(d: Path) -> bool:
+    return (d / DISCARD).exists()
+
+
+def discard(job_id: str) -> None:
+    """Deletes a job. One that is queued or running disappears at once, and the worker removes its
+    files as soon as the current stage ends."""
+    d = job_dir(job_id)
+    if d is None:
+        return
+    (d / DISCARD).touch()
+    if read_meta(d).get("status") not in ("queued", "running"):
+        remove(d)
+
+
+def remove(d: Path) -> None:
+    shutil.rmtree(d, ignore_errors=True)
+    if d.exists():  # a file was open: stay hidden, and the next clean-up finishes it
+        (d / DISCARD).touch()
+
+
+def slim(d: Path) -> None:
+    """Leaves a finished job with only what the viewer and the status need."""
+    for p in d.iterdir():
+        if p.is_dir() and p.name != "out":
+            shutil.rmtree(p, ignore_errors=True)
+        elif p.is_file() and p.name not in ("meta.json", "progress.json", KEEP):
+            p.unlink(missing_ok=True)
+    for p in (d / "out").iterdir():
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+        elif p.name not in ("mesh.glb", "model.ply", "points.ply") and p.suffix != ".json":
+            p.unlink(missing_ok=True)
+
+
+def reset(d: Path) -> None:
+    """Back to just the upload, to build it again under the same id."""
+    for p in d.iterdir():
+        if p.name in ("video.mp4", "arkit", "meta.json", KEEP):
+            continue
+        shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+    (d / "frames").mkdir(exist_ok=True)
+    (d / "out" / "depth").mkdir(parents=True, exist_ok=True)
+    (d / "logs").mkdir(exist_ok=True)
 
 
 def write_meta(job_dir: Path, **kw) -> dict:
@@ -110,21 +169,29 @@ def status(job_dir: Path) -> dict:
 
 
 def gc_jobs(keep: int | None = None) -> int:
-    """Drop the oldest finished jobs beyond the newest `keep` (running jobs are kept)."""
+    """Drop the oldest finished jobs beyond the newest `keep` (running jobs are kept). Pinned jobs
+    don't count and are never dropped, only slimmed down once they are that old themselves."""
     keep = config.KEEP_JOBS if keep is None else keep
     if not config.JOBS_ROOT.is_dir():
         return 0
-    jobs = []
+    jobs, pinned = [], []
     for d in config.JOBS_ROOT.iterdir():
         if not d.is_dir():
             continue
         meta = read_meta(d)
         if meta.get("status") in ("running", "queued"):
             continue
-        jobs.append((meta.get("queued_at") or d.stat().st_mtime, d))
-    jobs.sort(reverse=True)
+        if discarded(d):
+            remove(d)
+            continue
+        (pinned if (d / KEEP).exists() else jobs).append((meta.get("queued_at") or d.stat().st_mtime, d, meta.get("status")))
+    jobs.sort(key=lambda j: j[0], reverse=True)
+    pinned.sort(key=lambda j: j[0], reverse=True)
+    for _, d, status_ in pinned[keep:]:
+        if status_ == "done":  # a failed one still needs its video, to try again
+            slim(d)
     dropped = 0
-    for _, d in jobs[keep:]:
+    for _, d, _status in jobs[keep:]:
         shutil.rmtree(d, ignore_errors=True)
         dropped += 1
     return dropped

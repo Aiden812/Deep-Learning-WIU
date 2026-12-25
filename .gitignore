@@ -79,3 +79,4 @@ recon3d/vendor/
 /pip-ephem-wheel-cache-*/
 /pip-unpack-*/
 /.*.log.*
+recon3d/.appdata/hf/

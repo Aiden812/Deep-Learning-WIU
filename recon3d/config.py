@@ -75,6 +75,26 @@ SURF_TOL_SCALE = _num("RECON_SURF_TOL_SCALE", 3.0, float)
 SURF_TOL_MIN_FRAC = _num("RECON_SURF_TOL_MIN", 0.004, float)
 
 
+# Surface pipeline (the default when its model is installed, see tools/get_da3.py): learned
+# depth for ~36 views, conditioned on the solved cameras, fused into one textured mesh. It
+# replaces the splat stages, which never got a clean surface out of a phone clip of a mouth.
+SURFACE = os.environ.get("RECON_SURFACE", "1").strip() not in ("0", "off", "false")
+DA3_SRC = Path(os.environ.get("RECON_DA3_SRC", str(RECON_DIR / "vendor" / "da3" / "src")))
+DA3_MODEL = os.environ.get("RECON_DA3_MODEL", "DA3-GIANT-1.1")   # or DA3-LARGE-1.1, DA3-BASE
+DA3_WEIGHTS = Path(os.environ.get("RECON_DA3_WEIGHTS", str(RECON_DIR / "bin" / "da3" / DA3_MODEL)))
+DEPTH_VIEWS = _num("RECON_DEPTH_VIEWS", 36, int)     # views given to the depth model together
+DEPTH_SIDE = _num("RECON_DEPTH_SIDE", 728, int)      # their long side, px
+SURFACE_RES = _num("RECON_SURFACE_RES", 640, int)    # voxels along the longest side
+SURFACE_FACES = _num("RECON_SURFACE_FACES", 80_000, int)
+TEXTURE = _num("RECON_TEXTURE", 4096, int)
+SEGMENTER = Path(os.environ.get("RECON_SEGMENTER", str(RECON_DIR / "bin" / "models" / "selfie_multiclass.tflite")))
+
+
+def surface_ready() -> bool:
+    """The surface pipeline runs: switched on and its depth model is on disk."""
+    return SURFACE and DA3_SRC.is_dir() and (DA3_WEIGHTS / "model.safetensors").is_file()
+
+
 def spirula_env() -> dict:
     """Environment for spirula children: AppData redirected into the workspace."""
     env = dict(os.environ)

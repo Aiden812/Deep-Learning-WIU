@@ -46,6 +46,15 @@ DIST = HERE / "dist"
 if (HERE.parents[1] / "recon3d" / ".venv").is_dir():
     os.environ.setdefault("RECON", "1")
 
+# The 3D builds on disk. Known even while 3D views are off, so deleting a result still deletes its model.
+try:
+    if str(HERE.parents[1]) not in sys.path:
+        sys.path.append(str(HERE.parents[1]))
+    from recon3d import jobstore
+    history.jobs = jobstore
+except Exception as e:  # noqa: BLE001 - screening works without recon3d
+    print(f"recon3d: not found ({type(e).__name__}: {e})")
+
 # live.py loads this file again after an edit; the models it loaded the first time are kept.
 proto = sys.modules.get("smilecheck_proto")
 if proto is None:
@@ -109,6 +118,7 @@ RECON_META = getattr(proto, "RECON_META", None)
 if RECON_META:
     from recon3d import service as recon_service
     recon_service.attach(app)
+    history.recon = recon_service
 
 
 class WebApp(StaticFiles):

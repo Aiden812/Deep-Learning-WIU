@@ -9,7 +9,7 @@ import { C } from "../theme";
 
 const TERMS: [string, string][] = [
   ["Your photos", `${PHOTO_NOTICE} By accepting these terms, you agree to this for every screening you do.`],
-  ["Saving is up to you", "Results are saved only if you turn on Save my results, or save one yourself. A saved result keeps one photo. You can change this at any time in Account, under Your permissions."],
+  ["Saving is up to you", "Results are saved only if you turn on Save my results, or save one yourself. A saved result keeps the photos and videos you added for it, and its 3D views, until you delete it. You can change this at any time in Account, under Your permissions."],
   ["Not a diagnosis", "SmileCheck is a screening aid and can be wrong. It doesn't replace a dentist. In an emergency, call 995."],
   ["Other people's teeth", "Only add photos of someone else if they have agreed to it."],
   ["Changing your mind", "You can stop photo checks, or delete your results or account, at any time in Account. Without photo checks you can't do a screening, but you can still use the rest of the app."],
