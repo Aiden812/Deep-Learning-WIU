@@ -1,16 +1,22 @@
-/* The result itself: the photo or drawing with the finding, how likely it is, and what was checked. */
+/* The result itself: the photo or drawing with the finding, and what it says in words.
+   The numbers behind it are under More details. */
 import { useState } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import { conditionArt } from "../art";
 import { CLASS_ORDER, CONDITIONS } from "../data";
 import { Icon } from "../icons";
-import { LOW_CONFIDENCE, type Result } from "../screening";
+import { LOW_CONFIDENCE, percent, type Note, type Result } from "../screening";
 import { C, R, SHADOW } from "../theme";
+import { Chevron, Collapse, PopIn, Press } from "./motion";
+import { ResultGallery } from "./ResultGallery";
 import { BottomFade, Bars, DetectionView, Ring } from "./ResultParts";
 import { Card, T, type Layout } from "./ui";
 
 /* The number a result shows, and what it measures. */
-export const ringOf = (r: Result) => ({ pct: Math.round((r.ring?.value ?? r.probs?.[r.key] ?? 0) * 100), title: r.ring?.title || "Likelihood" });
+export const ringOf = (r: Result) => {
+  const value = r.ring?.value ?? r.probs?.[r.key] ?? 0;
+  return { pct: Math.round(value * 100), text: percent(value), title: r.ring?.title || "Likelihood" };
+};
 
 export function ResultPicture({ result: res, layout, compact }: { result: Result; layout: Layout; compact?: boolean }) {
   const c = CONDITIONS[res.key];
@@ -36,56 +42,68 @@ export function ResultPicture({ result: res, layout, compact }: { result: Result
   );
 }
 
+/* Photos that were skipped, and how much of each video was checked. */
+function Notes({ notes }: { notes: Note[] }) {
+  if (!notes.length) return null;
+  return (
+    <View style={{ gap: 6 }}>
+      {notes.map((n, i) => (
+        <View key={i} style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+          <View style={{ marginTop: 3 }}><Icon name={n.icon} size={16} color={C.ink2} /></View>
+          <T size={14} color={C.ink2} style={{ flex: 1 }}><T w={500} size={14}>{n.bold}</T>{n.text}</T>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function ResultBody({ result: res, layout }: { result: Result; layout: Layout }) {
-  const [foldOpen, setFoldOpen] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(0); // the ring and bars fill each time they are opened, not while hidden
   const c = CONDITIONS[res.key];
   const bars = res.bars || CLASS_ORDER.map((k) => ({ key: k, value: res.probs?.[k] ?? 0 }));
-  const { pct, title } = ringOf(res);
+  const { pct, text: pctText } = ringOf(res);
   const what = res.demo ? "this sample" : res.what || "your photo";
   const ringText = res.ring?.text ?? `How closely ${what} match${res.plural ? "" : "es"}. A dentist must confirm.`;
-  const low = res.lowConf ?? (pct / 100 < LOW_CONFIDENCE ? "The model isn't sure. Try a brighter, closer shot." : null);
+  const low = res.lowConf ?? (res.probs && pct / 100 < LOW_CONFIDENCE ? "The model isn't sure. Try a brighter, closer shot." : null);
   const healthy = res.key === "normal";
   const notes = res.notes || [];
   const wide = layout.wide;
 
   return (
     <View style={{ flexDirection: wide ? "row" : "column", gap: wide ? 32 : 20, alignItems: wide ? "flex-start" : "stretch" }}>
-      <View style={wide ? { flex: 1.25, minWidth: 0 } : undefined}><ResultPicture result={res} layout={layout} /></View>
+      <View style={wide ? { flex: 1.25, minWidth: 0 } : undefined}>
+        {res.slides && (res.slides.length > 1 || res.slides[0].video) ? <ResultGallery result={res} slides={res.slides} layout={layout} />
+          : <ResultPicture result={res} layout={layout} />}
+      </View>
       <Card narrow={layout.narrow} style={[{ gap: 22 }, wide && { flex: 1, minWidth: 0 }]}>
-        <View style={s.ringRow}>
-          <Ring pct={pct} color={c.color} label={`${pct} percent: ${title}`} />
+        <View style={s.headRow}>
+          <PopIn delay={280} style={[s.verdict, { backgroundColor: c.color }]}><Icon name={healthy ? "check" : "stethoscope"} size={26} color="#fff" /></PopIn>
           <View style={{ flex: 1 }}>
-            <T w={600} size={17}>{title}</T>
-            <T size={14} color={C.ink2}>{ringText}</T>
+            <T w={600} size={19}>{healthy ? "Looks healthy" : "Needs a check"}</T>
+            <T size={15} color={C.ink2}>{healthy ? `None of the five conditions stood out in ${what}. A dentist must confirm.` : `Something in ${what} is worth showing to a dentist.`}</T>
           </View>
         </View>
 
         {low && <View style={s.lowConf}><Icon name="image-off" /><T size={15} style={{ flex: 1 }}>{low}</T></View>}
+        <Notes notes={notes.filter((n) => n.icon !== "film")} />
 
-        {notes.length > 0 && (
-          <View style={{ gap: 6 }}>
-            {notes.map((n, i) => (
-              <View key={i} style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
-                <View style={{ marginTop: 3 }}><Icon name={n.icon} size={16} color={C.ink2} /></View>
-                <T size={14} color={C.ink2} style={{ flex: 1 }}><T w={500} size={14}>{n.bold}</T>{n.text}</T>
+        <View style={s.more}>
+          <Press to={0.98} role="button" aria-expanded={open} onPress={() => { if (!open) setOpened(opened + 1); setOpen(!open); }} style={s.moreBtn}>
+            <T w={500} style={{ flex: 1 }}>More details</T>
+            <Chevron up={open} />
+          </Press>
+          <Collapse open={open}>
+            <View key={opened} style={{ gap: 20, paddingTop: 12, paddingBottom: 8 }}>
+              <View style={s.headRow}>
+                <Ring pct={pct} text={pctText} color={c.color} label={pctText} />
+                <T size={14} color={C.ink2} style={{ flex: 1 }}>{ringText}</T>
               </View>
-            ))}
-          </View>
-        )}
-
-        {!healthy && bars.length > 0 && (
-          <View style={s.probs}><Bars bars={bars} top={res.key} title={res.barsTitle} narrow={layout.narrow || wide} /></View>
-        )}
-        {healthy && (
-          <View style={s.probs}>
-            <Pressable onPress={() => setFoldOpen(!foldOpen)} accessibilityRole="button" accessibilityState={{ expanded: foldOpen }}
-              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <View style={{ transform: [{ rotate: foldOpen ? "0deg" : "-90deg" }] }}><Icon name="chevron-down" size={16} /></View>
-              <T w={500}>See all likelihoods</T>
-            </Pressable>
-            {foldOpen && <View style={{ marginTop: 10 }}><Bars bars={bars} top={res.key} narrow={layout.narrow || wide} /></View>}
-          </View>
-        )}
+              <Notes notes={notes.filter((n) => n.icon === "film")} />
+              {bars.length > 0 && <View style={s.probs}><Bars bars={bars} top={res.key} title={res.barsTitle} narrow={layout.narrow || wide} /></View>}
+            </View>
+          </Collapse>
+        </View>
       </Card>
     </View>
   );
@@ -99,7 +117,10 @@ const s = StyleSheet.create({
     paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: "rgba(18,17,16,0.72)", zIndex: 2,
   },
   overlay: { position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: 48, paddingHorizontal: 24, paddingBottom: 22 },
-  ringRow: { flexDirection: "row", alignItems: "center", gap: 16 },
+  headRow: { flexDirection: "row", alignItems: "center", gap: 16 },
+  verdict: { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center" },
+  more: { borderTopWidth: 1, borderTopColor: C.surface2, paddingTop: 8, marginBottom: -8 },
+  moreBtn: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 },
   lowConf: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, paddingHorizontal: 16, borderRadius: R.sm, backgroundColor: C.peach },
   probs: { padding: 18, borderRadius: R.md, boxShadow: SHADOW.inset },
 });

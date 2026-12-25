@@ -11,7 +11,6 @@ import {
   type Labelled, type MediaItem, type Result, type Unclear,
 } from "../screening";
 import { useAuth } from "./auth";
-import { useServer } from "./server";
 
 export type Saved = { id: string; created_at: number; condition: ConditionKey; has_photo: boolean; record: any };
 export type NewMedia = Omit<MediaItem, "id" | "thumb">;
@@ -48,7 +47,6 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const revoke = (m: { uri: string }) => { if (isWeb && m.uri.startsWith("blob:")) URL.revokeObjectURL(m.uri); };
 
 export function ScreeningsProvider({ children }: { children: ReactNode }) {
-  const { classifier } = useServer();
   const { user, refresh } = useAuth();
   const keep = !!user?.consent?.history;
 
@@ -133,7 +131,7 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
 
   const run = useCallback(async (onProgress: (done: number, total: number | null) => void, signal: AbortSignal) => {
     setUnclear(null);
-    const [res] = await Promise.all([predict(media, classifier, onProgress, signal), wait(1200)]);
+    const [res] = await Promise.all([predict(media, onProgress, signal), wait(1200)]);
     if (signal.aborted) throw new Error("Cancelled.");
     if ("unclear" in res) {
       setUnclear(res);
@@ -148,7 +146,7 @@ export function ScreeningsProvider({ children }: { children: ReactNode }) {
     if (keep) return save(tempId, res, clientId);
     setFresh((cur) => ({ ...cur, [tempId]: { result: res, clientId, savedId: null, error: null } }));
     return tempId;
-  }, [media, classifier, save, keep, refresh]);
+  }, [media, save, keep, refresh]);
 
   const saveOne = useCallback(async (id: string) => {
     const f = fresh[id];

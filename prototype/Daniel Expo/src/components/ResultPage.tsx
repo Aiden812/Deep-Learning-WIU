@@ -3,22 +3,20 @@ import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import type { ReactNode } from "react";
 import type { Result } from "../screening";
 import { useScreenings, useResult, type ResultState } from "../state/screenings";
-import { useChat } from "../state/chat";
-import { useServer } from "../state/server";
 import { Empty, Loading, Message } from "./forms";
 import { BackNext, Page, Steps } from "./Shell";
+import { useSmiley } from "./Smiley";
 import { Btn, type Layout } from "./ui";
 
 export function ResultPage({ step, title, intro, children }: {
   step: 4 | 5 | 6 | 7; title: string | ((r: Result) => string); intro?: string;
   children: (result: Result, layout: Layout, state: ResultState, id: string) => ReactNode;
 }) {
-  const chat = useChat();
+  const chat = useSmiley();
   const router = useRouter();
   const id = String(useLocalSearchParams().id);
   const state = useResult(id);
   const { reload, saved } = useScreenings();
-  const { meta } = useServer();
   const { result, guided, error } = state;
 
   const at = (n: number): Href => (`/result/${id}${["", "/meaning", "/cost", "/clinics"][n - 4]}`) as Href;
@@ -27,10 +25,11 @@ export function ResultPage({ step, title, intro, children }: {
   const next = step === 7 ? home : () => router.replace(at(step + 1));
   const nextLabel = { 4: "What it means", 5: "What it may cost", 6: "Get it checked", 7: "Finish" }[step];
 
-  const ask = meta?.features?.ask && result
-    ? <Btn label="Ask AI about this result" icon="sparkles" variant="soft" onPress={() => chat?.({ condition: result.key, id })} /> : undefined;
+  const topic = result ? { condition: result.key, id } : undefined;
+  const ask = chat && topic
+    ? <Btn label="Ask Smiley about this result" icon="sparkles" variant="soft" onPress={() => chat(topic)} /> : undefined;
   return (
-    <Page title={result ? (typeof title === "string" ? title : title(result)) : "Your result"} intro={result ? intro : undefined} action={ask}
+    <Page title={result ? (typeof title === "string" ? title : title(result)) : "Your result"} intro={result ? intro : undefined} action={ask} topic={topic}
       steps={<Steps current={step} resultId={result ? id : undefined} guided={guided} />}
       footer={result && <BackNext back={back} backLabel={step === 4 ? (guided ? "Home" : "History") : "Back"} next={next} nextLabel={nextLabel} nextIcon={step === 7 ? "check" : "arrow-right"} />}>
       {(layout) => (result ? children(result, layout, state, id)

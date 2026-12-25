@@ -8,15 +8,15 @@ import { day, time } from "../../components/SavedCard";
 import { Page } from "../../components/Shell";
 import { Btn, Card, CardTitle, Dot, T, type Layout } from "../../components/ui";
 import { CLASS_ORDER, CONDITIONS, URGENCY_LABELS } from "../../data";
-import type { Result } from "../../screening";
+import { percent, type Result } from "../../screening";
 import { useResult, useScreenings, type Saved } from "../../state/screenings";
 import { C } from "../../theme";
 
 const FINDINGS = CLASS_ORDER.filter((k) => k !== "normal");
-// Healthy results have no per-condition numbers, because nothing was outlined.
+// Healthy results saved before the scores were kept have no per-condition numbers.
 const scoreOf = (s: Saved, key: string): number | null => {
   const bars: { key: string; value: number }[] = s.record.bars ?? [];
-  return s.condition === "normal" ? null : bars.find((b) => b.key === key)?.value ?? null;
+  return bars.find((b) => b.key === key)?.value ?? null;
 };
 
 function gap(a: number, b: number) {
@@ -47,7 +47,7 @@ function Both({ older, newer, layout }: { older: Saved; newer: Saved; layout: La
   const same = older.condition === newer.condition;
   const names = [older, newer].map((x) => CONDITIONS[x.condition].name.toLowerCase());
   const rows = FINDINGS.map((k) => ({ k, a: scoreOf(older, k), b: scoreOf(newer, k) })).filter((r) => (r.a ?? 0) >= 0.005 || (r.b ?? 0) >= 0.005);
-  const cell = (v: number | null) => (v === null ? "None outlined" : `${Math.round(v * 100)}%`);
+  const cell = (v: number | null) => (v === null ? "Not recorded" : percent(v));
   return (
     <>
       <T size={layout.narrow ? 19 : 22}>{same ? `Both screenings gave the same result: ${names[0]}.` : `The result changed from ${names[0]} to ${names[1]}.`}</T>
@@ -83,7 +83,7 @@ function Side({ item, result, layout }: { item: Saved; result: Result | null; la
       {result ? <ResultPicture result={result} layout={layout} compact /> : <View style={s.blank}><Loading label="Loading…" /></View>}
       <View style={{ gap: 4 }}>
         <T w={500} size={layout.narrow ? 19 : 26} style={{ lineHeight: layout.narrow ? 25 : 32 }}>{c.name}</T>
-        {ring && <T size={15} color={C.ink2}>{ring.title} · {ring.pct}%</T>}
+        {ring && <T size={15} color={C.ink2}>{ring.title} · {ring.text}</T>}
         <T size={15} color={C.ink2}>See a dentist: {URGENCY_LABELS[c.urgency.level - 1].toLowerCase()}</T>
       </View>
       <Btn label={layout.narrow ? "Open" : "Open this result"} variant="soft" size="sm" onPress={() => router.push(`/result/${item.id}`)} />

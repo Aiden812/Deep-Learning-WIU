@@ -6,6 +6,7 @@ import { StyleSheet, View } from "react-native";
 import { errorText } from "../../../api";
 import { HISTORY_HINT, HISTORY_TEXT, PHOTO_NOTICE, TermsLinks, Toggle } from "../../../components/Consent";
 import { Message } from "../../../components/forms";
+import { Enter } from "../../../components/motion";
 import { BackNext, Page, SafetyLine, Steps } from "../../../components/Shell";
 import { Card, CardTitle, T } from "../../../components/ui";
 import { Icon, type IconName } from "../../../icons";
@@ -50,11 +51,11 @@ export default function GetReady() {
             <Card narrow={layout.narrow} style={layout.wide && { flex: 1.2 }}>
               <CardTitle>For a photo we can read</CardTitle>
               <View style={given && layout.wide ? { flexDirection: "row", flexWrap: "wrap", rowGap: 24 } : { gap: 16 }}>
-                {TIPS.map((x) => (
-                  <View key={x.title} style={[s.tip, given && layout.wide && { width: "50%" }]}>
+                {TIPS.map((x, i) => (
+                  <Enter key={x.title} from={14} delay={120 + i * 70} style={[s.tip, given && layout.wide && { width: "50%" }]}>
                     <View style={s.icon}><Icon name={x.icon} size={22} /></View>
                     <View style={{ flex: 1 }}><T w={600}>{x.title}</T><T size={15} color={C.ink2}>{x.text}</T></View>
-                  </View>
+                  </Enter>
                 ))}
               </View>
             </Card>

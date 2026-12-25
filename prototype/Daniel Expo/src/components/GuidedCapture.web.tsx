@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Modal } from 'react-native';
+import { useReducedMotion } from './motion';
 import { analyseFrame, CAPTURE_VIEWS, formatElapsed, MAX_CAPTURE_SECONDS, MIN_CAPTURE_SECONDS, type FrameQuality } from '../captureGuidance';
 import type { GuidedCaptureProps } from '../guidedCapture';
 import { C, FONT } from '../theme';
@@ -213,7 +214,8 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
   const recording = phase === 'recording';
   const showCamera = ['ready', 'recording', 'stopping'].includes(phase);
   const guidance = quality?.message || 'Keep the teeth centred. Move in a slow, shallow arc.';
-  return <Modal visible animationType="none" onRequestClose={cancel}>
+  const still = useReducedMotion();
+  return <Modal visible animationType={still ? 'none' : 'slide'} onRequestClose={cancel}>
     <div className="guided-capture" style={styles.shell}>
       <style>{css}</style>
       <header style={styles.header}><div><h1 style={styles.title}>Guided recording</h1><p style={styles.muted}>Regular video · no depth sensor</p></div><button onClick={cancel} disabled={phase === 'stopping'}>Close</button></header>
@@ -266,4 +268,4 @@ const styles: Record<string, CSSProperties> = {
   angles: { display: 'flex', gap: 6, flexWrap: 'wrap' }, angle: { flex: '1 1 80px', padding: '8px 10px' },
   actions: { display: 'flex', flexShrink: 0, flexWrap: 'wrap', justifyContent: 'center', gap: 8, padding: '12px 16px max(12px, env(safe-area-inset-bottom))', background: C.bg, borderTop: '1px solid #d6c9bd' },
 };
-const css = `.guided-capture *{box-sizing:border-box}.guided-capture button{font:inherit;color:${C.ink};background:${C.surface};border:1px solid #cfc1b5;border-radius:8px;min-height:44px;padding:10px 16px;cursor:pointer}.guided-capture button.primary{background:${C.dark};color:${C.onDark};border-color:${C.dark}}.guided-capture button:disabled{opacity:.5;cursor:default}.guided-capture button:focus-visible{outline:3px solid #9a5023;outline-offset:2px}.guided-capture button:active:not(:disabled){opacity:.75}@media(hover:hover){.guided-capture button:hover:not(:disabled){border-color:${C.ink}}}@media(max-height:540px) and (orientation:landscape){.guided-capture main{display:grid;grid-template-columns:1fr 1fr;max-width:1100px}.guided-capture section[aria-label="Camera preview"],.guided-capture section[aria-label="Recording review"]{height:calc(100dvh - 90px);position:sticky;top:0}.guided-capture main>section:first-child:last-child{grid-column:1/-1}}`;
+const css = `.guided-capture *{box-sizing:border-box}.guided-capture button{font:inherit;color:${C.ink};background:${C.surface};border:1px solid #cfc1b5;border-radius:8px;min-height:44px;padding:10px 16px;cursor:pointer}.guided-capture button.primary{background:${C.dark};color:${C.onDark};border-color:${C.dark}}.guided-capture button:disabled{opacity:.5;cursor:default}.guided-capture button:focus-visible{outline:3px solid #9a5023;outline-offset:2px}.guided-capture button:active:not(:disabled){opacity:.75}@media(prefers-reduced-motion:no-preference){.guided-capture button{transition:transform .2s cubic-bezier(.3,1.6,.5,1),background-color .18s,border-color .18s,opacity .18s}.guided-capture button:active:not(:disabled){transform:scale(.95)}.guided-capture main>section{animation:guided-in .45s cubic-bezier(.2,.8,.2,1) both}@keyframes guided-in{from{opacity:0;transform:translateY(16px)}}}@media(hover:hover){.guided-capture button:hover:not(:disabled){border-color:${C.ink}}}@media(max-height:540px) and (orientation:landscape){.guided-capture main{display:grid;grid-template-columns:1fr 1fr;max-width:1100px}.guided-capture section[aria-label="Camera preview"],.guided-capture section[aria-label="Recording review"]{height:calc(100dvh - 90px);position:sticky;top:0}.guided-capture main>section:first-child:last-child{grid-column:1/-1}}`;

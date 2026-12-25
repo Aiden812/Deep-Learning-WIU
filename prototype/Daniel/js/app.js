@@ -1,5 +1,5 @@
 /* SmileCheck SG prototype. `predict()` sends photos and videos to prototype/Daniel/server.py
-   (Daniel's mouth gate + issue gate + YOLO detector, every video frame included); the sample
+   (Daniel's mouth gate + YOLO detector, every video frame included); the sample
    chips below still show simulated results. */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
@@ -152,19 +152,10 @@
   }
 
   /* ---------------- Model (backend) ---------------- */
-  // Served by prototype/Daniel/server.py, which runs Daniel's pipeline from models/classifier/demo/Daniel:
-  // mouth gate -> issue gate (p(issue) vs its tuned threshold) -> YOLO detector on flagged photos.
+  // Served by prototype/Daniel/server.py, which runs the mouth gate, then the YOLO detector.
   // When the page comes from another local server, point at the backend's port.
   const API_PORT = "8713";
   const API_BASE = location.port === API_PORT ? "" : `http://127.0.0.1:${API_PORT}`;
-  // ?classifier=off skips the issue classifier (YOLO alone decides); ?classifier=on forces it on.
-  // Without the parameter the server's PROTO_CLASSIFIER setting applies.
-  const CLASSIFIER_PARAM = new URLSearchParams(location.search).get("classifier");
-  // Six-class checkpoint names (if the server runs with DEMO_WEIGHTS=...best.pt) -> this page's keys.
-  const MODEL_KEYS = {
-    calculus: "calculus", caries: "caries", hypodontia: "hypodontia",
-    mouth_ulcer: "ulcer", normal: "normal", tooth_discoloration: "discolouration",
-  };
   // YOLO detector classes -> this page's keys.
   const DET_KEYS = {
     Calculus: "calculus", Caries: "caries", Hypodontia: "hypodontia",
@@ -182,6 +173,8 @@
     unreadable_video: ["We couldn't open this video", "we couldn't read this video. Try an MP4 or MOV."],
   };
   const RETAKE_TIP = "Take a close-up of your teeth with your lips pulled back, or a front-facing shot with your mouth open.";
+  // 0.16 -> "16%". Small scores keep their real size instead of rounding to 0%.
+  const percent = (v) => (v >= 0.01 || v <= 0 ? `${Math.round(v * 100)}%` : v >= 0.001 ? `${(v * 100).toFixed(1)}%` : "<0.1%");
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const mostCommon = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
 
@@ -198,7 +191,6 @@
 
     const form = new FormData();
     send.forEach((m) => form.append("files", m.file, m.file.name || (m.kind === "video" ? "video.mp4" : "photo.png")));
-    if (CLASSIFIER_PARAM) form.append("classifier", CLASSIFIER_PARAM);
     let out;
     try {
       out = await streamPredict(form, onProgress);
@@ -255,7 +247,7 @@
       if (!s.accepted) {
         notes.push({ icon: s.kind === "video" ? "video-off" : "image-off", html: `<b>${m.label}</b> skipped: ${reasonOf(s.reasons)}` });
       } else if (s.kind === "video") {
-        const flagged = out.task === "binary" && s.flagged_frames ? `, ${s.flagged_frames} worth a check` : "";
+        const flagged = s.flagged_frames ? `, ${s.flagged_frames} worth a check` : "";
         notes.push({ icon: "film", html: `<b>${m.label}</b>: ${s.accepted} of ${s.frames} frames checked${flagged}.` });
       }
     });
@@ -273,48 +265,32 @@
     const top = findings[0];
     const shown = out.photos.find((p) => p.index === out.show_photo);
     const shownSrc = send[shown.source];
-    // A healthy verdict draws no boxes (without the classifier, YOLO's weak boxes would otherwise show).
-    res.view = out.task === "binary" && !out.flagged ? null : await detectionView(shown);
+    // A healthy verdict draws no boxes (a video can have a few weak ones without being flagged).
+    res.view = !out.flagged ? null : await detectionView(shown);
     res.photoUrl = shown.image || (shownSrc.kind === "image" ? shownSrc.url : null);
 
-    if (out.task === "binary") {
-      // With the classifier off, p is the strongest YOLO box confidence, not a calibrated p(issue).
-      const p = out.p_issue, detOnly = out.classifier === false;
-      if (!out.flagged) {
-        res.key = "normal";
-        res.kicker = "Our screening says";
-        res.ring = { value: 1 - p, title: "Looks healthy", text: detOnly
-          ? (what) => `Nothing in ${what} was outlined clearly enough to flag. A dentist must confirm.`
-          : (what, s) => `How likely ${what} show${s} none of the five conditions. A dentist must confirm.` };
-        res.bars = [{ key: "normal", value: 1 - p }, { key: "check", value: p }];
-        if (p >= 0.5) res.lowConf = "It's a close call. Try a brighter, closer shot, or ask a dentist at your next check-up.";
-      } else {
-        res.key = top ? DET_KEYS[top.class] : "check";
-        res.kicker = top?.confident ? "Looks most like" : top ? "Might be" : "Our screening says";
-        res.ring = { value: p, title: "Needs a check", text: detOnly
-          ? (what) => `How strongly the clearest finding in ${what} was outlined.`
-          : (what, s) => `How likely ${what} show${s} something a dentist should look at.` };
-        if (out.detector_ran) {
-          // Strongest outline per condition, pooled over the photos and frames.
-          const conf = Object.fromEntries(findings.map((f) => [DET_KEYS[f.class], f.conf]));
-          res.bars = DET_ORDER.map((k) => ({ key: k, value: conf[k] || 0 }));
-          res.barsTitle = "How strongly each condition was outlined";
-        }
-        if (!top) res.lowConf = "We couldn't tell which condition it is. A dentist should take a look.";
-        else if (!top.confident) res.lowConf = "We're not sure what this is. The dashed outlines are only best guesses, and it may be nothing. A check-up will tell.";
-      }
+    // YOLO's strongest score for each condition, with no cut-off, so nothing shows a made-up 0%.
+    res.bars = Object.entries(out.scores).filter(([c]) => DET_KEYS[c]).map(([c, value]) => ({ key: DET_KEYS[c], value }));
+    res.barsTitle = "How strongly each condition showed";
+    const value = Math.max(...res.bars.map((b) => b.value));
+    const flagAt = percent(out.threshold), sureAt = percent(out.detector_conf);
+    if (out.flagged && top) {
+      res.key = DET_KEYS[top.class];
+      res.kicker = top.confident ? "Looks most like" : "Might be";
+      res.ring = { value, title: "Needs a check", text: (what) => `How strongly the clearest sign showed in ${what}. We flag from ${flagAt}, and are confident from ${sureAt}.` };
+      if (!top.confident) res.lowConf = `This looks most like ${res.key === "ulcer" ? "a " : ""}${CONDITIONS[res.key].name.toLowerCase()}, but we're not certain. A dentist can confirm.`;
     } else {
-      // Six-class checkpoint: averaged probabilities, abstain below its threshold.
-      res.key = MODEL_KEYS[out.class_name] || "check";
-      res.bars = Object.entries(out.probs).map(([n, v]) => ({ key: MODEL_KEYS[n], value: v })).filter((b) => b.key);
-      res.ring = { value: out.confidence };
-      if (out.abstain) res.lowConf = "The model isn't sure. Try a brighter, closer shot.";
+      res.key = "normal";
+      res.kicker = "Our screening says";
+      res.ring = { value, title: "Strongest sign", text: (what) => (value >= out.threshold
+        ? "The strongest sign in any one frame. It showed in too few frames to flag. A dentist must confirm."
+        : `The strongest sign of any condition in ${what}. We only flag from ${flagAt}. A dentist must confirm.`) };
     }
     return res;
   }
 
-  // The detector's image of the shown photo with its boxes (confident ones, or the best guesses
-  // when nothing is confident), as an SVG so the boxes stay aligned at any size.
+  // The detector's image of the shown photo with its boxes (confident ones, or the weaker
+  // ones when nothing is confident), as an SVG so the boxes stay aligned at any size.
   async function detectionView(photo) {
     const det = photo?.detection;
     if (!det || !det.boxes.length) return null;
@@ -342,18 +318,6 @@
     return `<svg class="det-view" viewBox="0 0 ${v.w} ${v.h}" preserveAspectRatio="xMidYMid meet" role="img"
         aria-label="Your photo with outlined areas: ${names}" style="--sw:3px">
       <image href="${v.src}" width="${v.w}" height="${v.h}"/>${parts.join("")}</svg>`;
-  }
-
-  // Footer copy from the checkpoint's own test report.
-  async function loadMeta() {
-    try {
-      const m = await (await fetch(`${API_BASE}/api/meta`)).json();
-      const imgs = m.metrics?.images;
-      if (m.task === "binary" && imgs) {
-        const n = Object.values(imgs).reduce((a, b) => a + b, 0);
-        $("#fairText").textContent = `The model learned from ${n.toLocaleString("en-SG")} photos from public datasets, not Singapore patients, so it can be wrong, especially in poor light. It can't see gum disease. We never suggest medicine.`;
-      }
-    } catch (e) { /* server not running: keep the default copy */ }
   }
 
   // Rejects photos the model should not guess on: too dark, washed out, flat or blurry.
@@ -498,7 +462,7 @@
     $("#ringText").textContent = res.ring?.text
       ? res.ring.text(what, res.plural ? "" : "s")
       : `How closely ${what} match${res.plural ? "" : "es"}. A dentist must confirm.`;
-    const low = res.lowConf ?? (ringVal < LOW_CONFIDENCE ? "The model isn't sure. Try a brighter, closer shot." : null);
+    const low = res.lowConf ?? (res.probs && ringVal < LOW_CONFIDENCE ? "The model isn't sure. Try a brighter, closer shot." : null);
     $("#lowConf").hidden = !low;
     if (low) $("#lowConfText").textContent = low;
     const notes = res.notes || [];
@@ -507,8 +471,8 @@
 
     const ring = $("#ring");
     ring.style.setProperty("--rc", c.color);
-    ring.setAttribute("aria-label", `${pct} percent: ${res.ring?.title || "likelihood"}`);
-    animateNumber($("#ringVal"), pct, (v) => ring.style.setProperty("--p", v));
+    ring.setAttribute("aria-label", `${percent(ringVal)}: ${res.ring?.title || "likelihood"}`);
+    animateNumber($("#ringVal"), pct, (v) => ring.style.setProperty("--p", v), percent(ringVal));
 
     const sorted = bars.slice().sort((a, b) => b.value - a.value);
     const healthy = res.key === "normal";
@@ -517,14 +481,13 @@
     $("#probsFold").open = false;
     $("#probs").setAttribute("aria-label", res.barsTitle || "Likelihood of each condition");
     $(healthy ? "#probsFoldBody" : "#probs").innerHTML =
-      (res.barsTitle && !healthy ? `<p class="probs-title">${res.barsTitle}</p>` : "") +
+      (res.barsTitle ? `<p class="probs-title">${res.barsTitle}</p>` : "") +
       sorted.map(({ key: k, value }) => {
-        const v = Math.round(value * 100);
         return `<div class="prob ${k === res.key ? "is-top" : ""}">
           <span class="cond-dot" style="--c:${CONDITIONS[k].color}" aria-hidden="true"></span>
           <span>${CONDITIONS[k].name}</span>
-          <span class="prob-bar"><span style="--c:${CONDITIONS[k].color}" data-w="${v}"></span></span>
-          <span class="prob-val">${v}%</span>
+          <span class="prob-bar"><span style="--c:${CONDITIONS[k].color}" data-w="${value * 100}"></span></span>
+          <span class="prob-val">${percent(value)}</span>
         </div>`;
       }).join("");
     requestAnimationFrame(() => $$(".prob-bar span").forEach((s) => (s.style.width = s.dataset.w + "%")));
@@ -536,14 +499,14 @@
     icons();
   }
 
-  function animateNumber(el, to, onStep) {
+  function animateNumber(el, to, onStep, final = `${to}%`) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      el.textContent = to + "%"; onStep(to); return;
+      el.textContent = final; onStep(to); return;
     }
     const t0 = performance.now(), dur = 900;
     const step = (t) => {
       const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3), v = Math.round(to * e);
-      el.textContent = v + "%"; onStep(v);
+      el.textContent = k < 1 ? v + "%" : final; onStep(v);
       if (k < 1) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -816,7 +779,6 @@
   syncConsent();
   renderMedia();
   icons();
-  loadMeta();
   const demo = new URLSearchParams(location.search).get("demo");
   if (demo && CONDITIONS[demo]) runDemo(demo, false);
 })();

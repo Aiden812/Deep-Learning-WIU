@@ -177,7 +177,7 @@ export const CONDITIONS: Record<ConditionKey, Condition> = {
     ],
     clinicTypes: ["chas", "polyclinic"],
   },
-  // Shown when the issue gate flags a photo but the detector can't name one of the five conditions.
+  // Kept for older saved results and the "check" sample: YOLO always names a condition when it flags.
   check: {
     name: "Worth a check",
     aka: "Something here needs a closer look",

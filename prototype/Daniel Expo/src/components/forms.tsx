@@ -1,13 +1,14 @@
 /* Form fields, messages, loading and empty states, choices, and the confirm dialog. */
 import { useState, type ReactNode } from "react";
 import {
-  ActivityIndicator, Modal, Pressable, StyleSheet, TextInput, View, type TextInputProps,
+  ActivityIndicator, Modal, StyleSheet, TextInput, View, type TextInputProps,
 } from "react-native";
 import Mail from "lucide-react-native/icons/mail";
 import Lock from "lucide-react-native/icons/lock";
 import { errorText } from "../api";
 import { Icon, type IconName } from "../icons";
 import { C, FONT, R, SHADOW } from "../theme";
+import { Enter, Pop, PopIn, Press, useReducedMotion } from "./motion";
 import { Btn, Card, T } from "./ui";
 
 export function Field({ label, hint, secret, ...input }: TextInputProps & { label: string; hint?: string; secret?: boolean }) {
@@ -33,10 +34,10 @@ export function Field({ label, hint, secret, ...input }: TextInputProps & { labe
           style={[s.input, Leading && { paddingLeft: 12 }]}
         />
         {secret && (
-          <Pressable accessibilityRole="button" accessibilityLabel={hidden ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`}
+          <Press accessibilityRole="button" accessibilityLabel={hidden ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`}
             onPress={() => setHidden(!hidden)} hitSlop={8} style={s.eye}>
             <Icon name={hidden ? "eye" : "eye-off"} size={20} color={C.ink2} />
-          </Pressable>
+          </Press>
         )}
       </View>
       {hint ? <T size={14} color={C.ink3}>{hint}</T> : null}
@@ -44,17 +45,20 @@ export function Field({ label, hint, secret, ...input }: TextInputProps & { labe
   );
 }
 
-export function Message({ tone = "info", children, action }: { tone?: "info" | "error" | "good"; children: ReactNode; action?: ReactNode }) {
+export function Message({ tone = "info", children, action, aside }: {
+  tone?: "info" | "error" | "good"; children: ReactNode; action?: ReactNode; /* Something small at the end of the line. */ aside?: ReactNode;
+}) {
   const icon: IconName = tone === "error" ? "triangle-alert" : tone === "good" ? "circle-check" : "info";
   const color = tone === "error" ? C.u4 : tone === "good" ? C.u1 : C.ink2;
   return (
-    <View style={[s.message, { borderColor: color }]} accessibilityRole={tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite">
-      <Icon name={icon} size={20} color={color} />
+    <Enter from={10}><View style={[s.message, { borderColor: color }]} accessibilityRole={tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite">
+      <PopIn delay={120}><Icon name={icon} size={20} color={color} /></PopIn>
       <View style={{ flex: 1, gap: 10 }}>
         <T size={15}>{children}</T>
         {action}
       </View>
-    </View>
+      {aside}
+    </View></Enter>
   );
 }
 
@@ -70,7 +74,7 @@ export function Loading({ label }: { label: string }) {
 export function Empty({ icon, title, text, action }: { icon: IconName; title: string; text: string; action?: ReactNode }) {
   return (
     <Card style={s.empty}>
-      <View style={s.emptyIcon}><Icon name={icon} size={28} /></View>
+      <PopIn delay={160} style={s.emptyIcon}><Icon name={icon} size={28} /></PopIn>
       <T w={500} size={22} style={{ textAlign: "center" }}>{title}</T>
       <T color={C.ink2} style={{ textAlign: "center", maxWidth: 420 }}>{text}</T>
       {action && <View style={{ alignItems: "center" }}>{action}</View>}
@@ -92,11 +96,11 @@ export function Choice<V extends string>({ label, hint, value, options, onChange
         {options.map(([v, text]) => {
           const on = v === value;
           return (
-            <Pressable key={v} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={text} onPress={() => onChange(v)}
+            <Press key={v} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={text} onPress={() => onChange(v)}
               style={[s.choice, on ? { backgroundColor: C.dark } : { boxShadow: SHADOW.raiseSm }]}>
-              {on && <Icon name="check" size={16} color={C.onDark} />}
+              {on && <PopIn><Icon name="check" size={16} color={C.onDark} /></PopIn>}
               <T w={500} size={15} color={on ? C.onDark : C.ink}>{text}</T>
-            </Pressable>
+            </Press>
           );
         })}
       </View>
@@ -109,28 +113,29 @@ export function Row({ icon, title, text, onPress, danger, tail = "chevron-right"
   icon: IconName; title: string; text?: string; onPress: () => void; danger?: boolean; tail?: IconName;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
-      style={({ pressed, hovered }: any) => [s.row, (pressed || hovered) && { backgroundColor: C.surface2 }]}>
+    <Press to={0.98} accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
+      style={({ pressed, hovered }) => [s.row, (pressed || hovered) && { backgroundColor: C.surface2 }]}>
       <View style={s.rowIcon}><Icon name={icon} size={20} color={danger ? C.u4 : C.ink} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <T w={500} color={danger ? C.u4 : C.ink}>{title}</T>
         {text ? <T size={14} color={C.ink2}>{text}</T> : null}
       </View>
       <Icon name={tail} size={18} color={C.ink3} />
-    </Pressable>
+    </Press>
   );
 }
 
 /* The box every pop-up question uses. */
 export function Dialog({ visible, title, onClose, children, buttons }: { visible: boolean; title: string; onClose: () => void; children: ReactNode; buttons: ReactNode }) {
+  const still = useReducedMotion();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={still ? "none" : "fade"} onRequestClose={onClose}>
       <View style={s.backdrop}>
-        <View style={s.dialog} accessibilityViewIsModal accessibilityLabel={title}>
+        <Pop open={visible} style={s.dialog} accessibilityViewIsModal accessibilityLabel={title}>
           <T w={500} size={22} accessibilityRole="header">{title}</T>
           {children}
           <View style={s.dialogBtns}>{buttons}</View>
-        </View>
+        </Pop>
       </View>
     </Modal>
   );

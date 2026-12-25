@@ -1,19 +1,17 @@
 """SmileCheck SG backend: serves this prototype page on top of Daniel's models.
 
-The screening pipeline is the one in models/classifier/demo/Daniel/app.py, imported rather
-than copied so both front ends always run the same models, thresholds and preprocessing:
-
   1. mouth gate (mouth_gate.py)   - intraoral close-up / face photo cropped to the mouth / rejected
-  2. issue gate (binary best.pt)  - calibrated p(issue), flagged at the checkpoint's threshold
-  3. YOLO detector (detector.py)  - boxes Calculus, Caries, Hypodontia, Mouth_Ulcer,
-                                    Tooth_Discoloration on flagged photos
+  2. YOLO detector (detector.py)  - boxes Calculus, Caries, Hypodontia, Mouth_Ulcer,
+                                    Tooth_Discoloration
 
-The demo's environment overrides (DEMO_WEIGHTS, DEMO_MOUTH_GATE, DEMO_DETECTOR, ...) apply
-here too; pointing DEMO_WEIGHTS at the six-class checkpoint also works.
+Both are imported from models/classifier/demo/Daniel/Codex rather than copied. The issue classifier
+in that demo isn't loaded or used here: YOLO alone decides.
 
-Step 2 can be switched off (PROTO_CLASSIFIER=0, or the form field `classifier=0` per request):
-YOLO then runs on every accepted photo and frame, and a photo is flagged when it has a box at
-or above the detector's own operating point (best.json `conf`). No forced best guesses are drawn.
+A photo is flagged when a box reaches the detector's weak cut (`weak_conf`, 0.15). A box at or above
+its operating point (best.json `conf`) is "confident"; between the two it is shown as a possibility.
+Each photo also carries YOLO's strongest score per condition, before any cut-off.
+
+DEMO_MOUTH_GATE=0 turns the mouth gate off, and DEMO_DETECTOR can point at other YOLO weights.
 
 The page sends any number of photos and videos. Every photo, and every frame of every video,
 goes through the pipeline on its own; the results are then combined per source and across
@@ -24,7 +22,7 @@ Run from the repo root:  python prototype/Daniel/server.py   (or run.bat)
 
 from __future__ import annotations
 
-import importlib.util
+import base64
 import io
 import json
 import math
@@ -37,7 +35,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+import torch
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -47,13 +46,28 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 DEMO_DIR = REPO / "models" / "classifier" / "demo" / "Daniel" / "Codex"
 
-# The demo imports mouth_gate / detector as top-level modules from its own folder.
 sys.path.insert(0, str(DEMO_DIR))
-_spec = importlib.util.spec_from_file_location("daniel_demo", DEMO_DIR / "app.py")
-demo = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(demo)  # loads the classifier, mouth gate and detector once
+from detector import ConditionDetector  # noqa: E402
 
-MAX_UPLOAD_MB = demo.MAX_UPLOAD_MB          # per photo
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+WORK_SIDE = 1280   # large enough that a mouth cropped out of a face photo still has detail
+
+_weights = os.environ.get("DEMO_DETECTOR", "1")
+DETECTOR = ConditionDetector(Path(_weights) if _weights not in {"", "0", "1"}
+                             else REPO / "models" / "yolo_caries" / "weights" / "Daniel" / "best.pt", DEVICE)
+FLAG_CONF = DETECTOR.weak_conf  # a photo with a box at/above this is flagged
+
+# If the gate can't load (e.g. offline before CLIP is cached), whole photos are checked instead.
+GATE = GATE_ERROR = None
+if os.environ.get("DEMO_MOUTH_GATE", "1") != "0":
+    try:
+        from mouth_gate import MouthGate
+        GATE = MouthGate(DEVICE, DEMO_DIR / "assets")
+        GATE(Image.new("RGB", (320, 240), (128, 128, 128)))  # warm-up
+    except Exception as gate_err:  # noqa: BLE001 - screening must still start
+        GATE, GATE_ERROR = None, f"{type(gate_err).__name__}: {gate_err}"
+
+MAX_UPLOAD_MB = 20                          # per photo
 MAX_VIDEO_MB = int(os.environ.get("VIDEO_MAX_MB", "300"))
 # Every frame is checked. Longer videos are sampled evenly down to this many frames.
 VIDEO_MAX_FRAMES = int(os.environ.get("VIDEO_MAX_FRAMES", "1800"))
@@ -63,67 +77,55 @@ VIDEO_FLAG_FRACTION = float(os.environ.get("VIDEO_FLAG_FRACTION", "0.1"))
 VIDEO_MIN_FLAGGED = 2
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".3gp"}
 
-# Issue classifier on (default) or off. Off = detector-only screening, which needs the detector.
-# The classifier is still loaded by the demo module; it just isn't run.
-_OFF = {"0", "off", "false", "no"}
-CLASSIFIER_DEFAULT = os.environ.get("PROTO_CLASSIFIER", "1").strip().lower() not in _OFF
-if not CLASSIFIER_DEFAULT and demo.DETECTOR is None:
-    raise SystemExit(f"PROTO_CLASSIFIER=0 needs the YOLO detector, which didn't load "
-                     f"({demo.DETECTOR_ERROR or 'DEMO_DETECTOR=0'}).")
-
-
 def _is_video(f: UploadFile) -> bool:
     return (f.content_type or "").startswith("video/") or Path(f.filename or "").suffix.lower() in VIDEO_EXT
 
 
 def _decode(data: bytes) -> Image.Image:
-    """Same decoding as demo.predict_bytes()."""
     try:
         im = Image.open(io.BytesIO(data))
         if im.format == "JPEG":
-            im.draft("RGB", (demo.WORK_SIDE, demo.WORK_SIDE))
+            im.draft("RGB", (WORK_SIDE, WORK_SIDE))
         return ImageOps.exif_transpose(im).convert("RGB")
     except Exception:
         raise HTTPException(400, "Could not decode that file as an image.")
 
 
-def _detect_only(im: Image.Image) -> dict:
-    """Mouth gate -> YOLO, no classifier. Flagged = a box at/above the detector's `conf`;
-    the item's score (kept in `p_issue` so _combine treats both modes alike) is its strongest
-    box confidence, 0 if YOLO returns nothing at/above its weak cut."""
-    im.thumbnail((demo.WORK_SIDE, demo.WORK_SIDE), Image.LANCZOS)
+def _jpeg_data_url(im: Image.Image, side: int) -> str:
+    im = im.copy()
+    im.thumbnail((side, side), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _check(im: Image.Image) -> dict:
+    """Mouth gate -> YOLO. `p_issue` is the strongest score of any condition."""
+    im.thumbnail((WORK_SIDE, WORK_SIDE), Image.LANCZOS)
     gate = None
-    if demo.GATE is not None:
+    if GATE is not None:
         t0 = time.perf_counter()
-        g = demo.GATE(im)
+        g = GATE(im)
         gate = g.as_dict() | {"gate_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
         if g.route == "rejected":
             return {"rejected": True, "gate": gate}
         im = g.image
     t0 = time.perf_counter()
-    boxes = demo.DETECTOR(im)  # no `always`: nothing is forced onto a photo YOLO finds clean
-    det = {"boxes": boxes, "n_confident": sum(b["confident"] for b in boxes), "conf": demo.DETECTOR.conf,
+    boxes, scores = DETECTOR.scan(im)
+    det = {"boxes": boxes, "n_confident": sum(b["confident"] for b in boxes), "conf": DETECTOR.conf,
            "detector_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
     if boxes:  # only photos with something to draw carry an image (keeps long videos light)
-        det["image"] = demo._jpeg_data_url(im, 720)
-    flagged = det["n_confident"] > 0
-    return {"rejected": False, "gate": gate, "task": "binary", "classifier": False,
-            "p_issue": max((b["conf"] for b in boxes), default=0.0), "flagged": flagged,
-            "threshold": demo.DETECTOR.conf, "anomaly": flagged, "detection": det}
+        det["image"] = _jpeg_data_url(im, 720)
+    p = max(scores.values())
+    return {"rejected": False, "gate": gate, "p_issue": p, "flagged": p >= FLAG_CONF, "scores": scores, "detection": det}
 
 
-def _run(src: bytes | Image.Image, use_classifier: bool = True) -> dict:
+def _run(src: bytes | Image.Image) -> dict:
     """One photo or frame through the pipeline; undecodable input counts as rejected."""
     try:
-        if use_classifier:
-            r = demo.predict_bytes(src) if isinstance(src, bytes) else demo.predict_image(src)
-        else:
-            r = _detect_only(_decode(src) if isinstance(src, bytes) else src)
+        return _check(_decode(src) if isinstance(src, bytes) else src)
     except HTTPException as e:
         return {"rejected": True, "gate": {"route": "rejected", "reason": "unreadable", "message": e.detail}}
-    if r.get("gate"):
-        r["gate"].pop("crop_image", None)  # the page doesn't use it
-    return r
 
 
 def _frame_plan(path: str) -> tuple[int | None, set[int] | None]:
@@ -157,7 +159,10 @@ def _frames(path: str, keep: set[int] | None):
             ok, bgr = cap.read()
             if not ok:
                 break
-            yield i, (round(i / fps, 2) if fps else None), Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            # The decoder's own timestamp: phones record at a varying frame rate, so i / fps drifts.
+            ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+            t = ms / 1000 if ms > 0 or i == 0 else i / fps if fps else None
+            yield i, (None if t is None else round(t, 3)), Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
             i += 1
             yielded += 1
     finally:
@@ -170,11 +175,8 @@ def _box_key(item: dict):
     return max(((b["confident"], b["conf"]) for b in boxes), default=None)
 
 
-def _combine(items: list[dict], sources: list[dict], use_classifier: bool = True) -> dict:
+def _combine(items: list[dict], sources: list[dict]) -> dict:
     ok = [p for p in items if not p["rejected"]]
-    # Detector-only screening scores each item by its strongest box, cut at the detector's conf.
-    task = demo.TASK if use_classifier else "binary"
-    threshold = demo.ABSTAIN_THRESHOLD if use_classifier else demo.DETECTOR.conf
     by_src: dict[int, list[dict]] = {}
     for p in ok:
         by_src.setdefault(p["source"], []).append(p)
@@ -183,38 +185,31 @@ def _combine(items: list[dict], sources: list[dict], use_classifier: bool = True
         s["reasons"] = dict(Counter((p.get("gate") or {}).get("reason") or "unreadable"
                                     for p in items if p["source"] == s["index"] and p["rejected"]))
 
-    out = {"task": task, "classifier": use_classifier, "threshold": threshold, "photos": items,
+    # `task` and `classifier` are for app builds older than this one, which still read them.
+    out = {"task": "binary", "classifier": False, "threshold": FLAG_CONF, "photos": items,
            "sources": sources, "n_accepted": len(ok), "rejected": not ok}
     if not ok:
         return out
 
-    if task == "binary":
-        # Per source: a photo's own p(issue); for a video, the k-th highest frame p(issue), so the
-        # video is flagged exactly when at least k frames are. Any flagged source flags the screening
-        # (an issue may only show from one angle) and the ring shows the strongest source score.
-        for s in sources:
-            ps = sorted((p["p_issue"] for p in by_src.get(s["index"], [])), reverse=True)
-            if not ps:
-                s["flagged"] = False
-                continue
-            k = 1 if s["kind"] == "image" else min(len(ps), max(VIDEO_MIN_FLAGGED, math.ceil(VIDEO_FLAG_FRACTION * len(ps))))
-            s["p_issue"] = ps[k - 1]
-            s["flagged"] = s["p_issue"] >= threshold
-            s["flagged_frames"] = sum(p["flagged"] for p in by_src[s["index"]])
-        scored = [s for s in sources if "p_issue" in s]
-        out["p_issue"] = max(s["p_issue"] for s in scored)
-        out["flagged"] = any(s["flagged"] for s in scored)
-        out["anomaly"] = out["flagged"]
-        pool = [p for p in ok if sources[p["source"]]["flagged"]]
-    else:
-        # Six-class checkpoint: average within each source, then across sources, so a long video
-        # doesn't outvote the photos.
-        src_probs = [{c: sum(p["probs"][c] for p in ps) / len(ps) for c in demo.CLASSES} for ps in by_src.values()]
-        probs = {c: sum(sp[c] for sp in src_probs) / len(src_probs) for c in demo.CLASSES}
-        top = max(probs, key=probs.get)
-        out.update(probs=probs, class_name=top, confidence=probs[top],
-                   abstain=probs[top] < demo.ABSTAIN_THRESHOLD, anomaly=top.lower() not in demo.NORMAL_CLASSES)
-        pool = ok
+    # Per source: a photo's own score; for a video, the k-th highest frame score, so the video is
+    # flagged exactly when at least k frames are. Any flagged source flags the screening (an issue
+    # may only show from one angle).
+    for s in sources:
+        ps = sorted((p["p_issue"] for p in by_src.get(s["index"], [])), reverse=True)
+        if not ps:
+            s["flagged"] = False
+            continue
+        k = 1 if s["kind"] == "image" else min(len(ps), max(VIDEO_MIN_FLAGGED, math.ceil(VIDEO_FLAG_FRACTION * len(ps))))
+        s["p_issue"] = ps[k - 1]
+        s["flagged"] = s["p_issue"] >= FLAG_CONF
+        s["flagged_frames"] = sum(p["flagged"] for p in by_src[s["index"]])
+    scored = [s for s in sources if "p_issue" in s]
+    out["p_issue"] = max(s["p_issue"] for s in scored)
+    out["flagged"] = any(s["flagged"] for s in scored)
+    pool = [p for p in ok if sources[p["source"]]["flagged"]] if out["flagged"] else ok
+
+    # Strongest score per condition over the photos and frames that count, with no cut-off.
+    out["scores"] = {c: max(p["scores"][c] for p in pool) for c in DETECTOR.classes}
 
     # Pool the detector's boxes per condition across the photos and frames that count.
     findings: dict[str, dict] = {}
@@ -232,16 +227,9 @@ def _combine(items: list[dict], sources: list[dict], use_classifier: bool = True
         if key is not None and (best is None or key > best[0]):
             best = (key, p["index"])
     out["findings"] = sorted(findings.values(), key=lambda f: (not f["confident"], -f["conf"]))
-    out["detector_ran"] = any(p.get("detection") for p in pool)
-    out["detector_conf"] = demo.DETECTOR.conf if demo.DETECTOR else None
-    out["show_photo"] = best[1] if best else (pool or ok)[0]["index"]
-
-    # Only the shown item keeps its images, so a long video doesn't send hundreds of JPEGs.
-    for p in items:
-        if p["index"] != out["show_photo"]:
-            p.pop("image", None)
-            if p.get("detection"):
-                p["detection"].pop("image", None)
+    out["detector_ran"] = True
+    out["detector_conf"] = DETECTOR.conf
+    out["show_photo"] = best[1] if best else pool[0]["index"]
     return out
 
 
@@ -249,7 +237,7 @@ def _line(obj: dict) -> bytes:
     return (json.dumps(obj) + "\n").encode()
 
 
-def _stream(uploads: list[dict], use_classifier: bool = True):
+def _stream(uploads: list[dict]):
     """Runs every photo and video frame, yielding NDJSON progress lines and then the result."""
     items: list[dict] = []
     sources: list[dict] = []
@@ -269,15 +257,17 @@ def _stream(uploads: list[dict], use_classifier: bool = True):
             else:
                 frames = _frames(u["path"], u["keep"])
             first_ok = True
-            # Per-source best box: only that frame's detector image is kept while running.
+            # Only the frame with the best box keeps its detector image, so a long video doesn't send
+            # hundreds of JPEGs. Every photo keeps its own, so the app can show them all.
             src_best = None
             n = 0
             for frame, t, payload in frames:
-                item = {"index": len(items), "source": s["index"], "frame": frame, "t": t, **_run(payload, use_classifier)}
+                item = {"index": len(items), "source": s["index"], "frame": frame, "t": t, **_run(payload)}
                 n += 1
                 if u["kind"] == "video" and not item["rejected"]:
+                    s["width"], s["height"] = payload.size
                     if first_ok:  # a still of the video, shown when nothing is outlined
-                        item["image"] = demo._jpeg_data_url(payload, 720)
+                        item["image"] = _jpeg_data_url(payload, 720)
                         first_ok = False
                     key = _box_key(item)
                     if key is not None:
@@ -295,7 +285,7 @@ def _stream(uploads: list[dict], use_classifier: bool = True):
                               "gate": {"route": "rejected", "reason": "unreadable_video",
                                        "message": "Could not read that video."}})
 
-        yield _line({"type": "result", **_combine(items, sources, use_classifier)})
+        yield _line({"type": "result", **_combine(items, sources)})
     except Exception as e:  # report instead of cutting the stream off mid-way
         yield _line({"type": "error", "detail": f"{type(e).__name__}: {e}"})
     finally:
@@ -305,6 +295,11 @@ def _stream(uploads: list[dict], use_classifier: bool = True):
                     os.unlink(u["path"])
                 except OSError:
                     pass
+
+
+def print_models() -> None:
+    print(f"detector: {DETECTOR.run} on {DEVICE} | flags from {FLAG_CONF:.2f}, confident from {DETECTOR.conf:.2f}")
+    print("mouth gate: " + ("on" if GATE else f"off ({GATE_ERROR or 'DEMO_MOUTH_GATE=0'})"))
 
 
 app = FastAPI(title="SmileCheck SG", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -328,15 +323,12 @@ def health():
 
 @app.get("/api/meta")
 def meta():
-    return demo.meta() | {"classifier_enabled": CLASSIFIER_DEFAULT, "recon": RECON_META or False}
+    return {"task": "binary", "device": str(DEVICE), "flag_conf": FLAG_CONF, "detector": DETECTOR.info(),
+            "mouth_gate": {"enabled": GATE is not None, "error": GATE_ERROR}, "recon": RECON_META or False}
 
 
 @app.post("/api/predict")
-async def predict(files: list[UploadFile] = File(...), classifier: str | None = Form(None)):
-    # `classifier` (optional form field: 1/on or 0/off) overrides PROTO_CLASSIFIER for this request.
-    use_classifier = CLASSIFIER_DEFAULT if classifier is None else classifier.strip().lower() not in _OFF
-    if not use_classifier and demo.DETECTOR is None:
-        raise HTTPException(400, "The classifier can't be turned off: the YOLO detector isn't loaded.")
+async def predict(files: list[UploadFile] = File(...)):
     if not files:
         raise HTTPException(400, "Send at least one photo or video.")
     uploads = []
@@ -364,7 +356,7 @@ async def predict(files: list[UploadFile] = File(...), classifier: str | None = 
             if u.get("path"):
                 os.unlink(u["path"])
         raise
-    return StreamingResponse(_stream(uploads, use_classifier), media_type="application/x-ndjson")
+    return StreamingResponse(_stream(uploads), media_type="application/x-ndjson")
 
 
 # ------------------------------------------------------------- 3D reconstruction (opt-in)
@@ -396,16 +388,7 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("PROTO_PORT", "8713"))
-    if not CLASSIFIER_DEFAULT:
-        print(f"classifier: off (PROTO_CLASSIFIER=0) | detector only, flag box conf>={demo.DETECTOR.conf:.2f}")
-    elif demo.TASK == "binary":
-        print(f"classifier: {demo.BACKBONE} issue gate on {demo.DEVICE} | flag p(issue)>={demo.ABSTAIN_THRESHOLD:.2f}")
-    else:
-        print(f"classifier: {demo.BACKBONE} ({len(demo.CLASSES)} classes) on {demo.DEVICE}")
-    print(f"weights: {demo.WEIGHTS}")
-    print("mouth gate: " + ("on" if demo.GATE else f"off ({demo.GATE_ERROR or 'DEMO_MOUTH_GATE=0'})"))
-    print("detector: " + (f"on ({demo.DETECTOR.run}, conf>={demo.DETECTOR.conf:.2f})" if demo.DETECTOR
-                          else f"off ({demo.DETECTOR_ERROR or 'DEMO_DETECTOR=0'})"))
+    print_models()
     print(f"videos: every frame, up to {VIDEO_MAX_FRAMES} per video")
     if RECON_META:
         print(f"recon3d: on ({RECON_META['trainer']} trainer, "

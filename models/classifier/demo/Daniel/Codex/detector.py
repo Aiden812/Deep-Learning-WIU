@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 
 import torch
@@ -52,6 +53,20 @@ class ConditionDetector:
         self.classes = [self.model.names[i] for i in sorted(self.model.names)]
         self.run = self.meta.get("run") or self.weights.stem
         self(Image.new("RGB", (self.imgsz, self.imgsz), (128, 128, 128)))  # warm-up (CUDA init, fuse)
+        self._raw = None  # the head's last output, read by scan()
+        self._scan_lock = threading.Lock()
+        self.model.model.model[-1].register_forward_hook(self._keep_raw)
+
+    def _keep_raw(self, _module, _inputs, out):
+        self._raw = out[0] if isinstance(out, (tuple, list)) else out
+
+    def scan(self, im: Image.Image) -> tuple[list[dict], dict[str, float]]:
+        """(boxes at/above `weak_conf`, strongest score per class). The scores come from the model's
+        output before any cut-off, so a class that got no box still has its real score."""
+        with self._scan_lock:  # the hook holds one result at a time
+            boxes = self(im)
+            best = self._raw[0, 4:].amax(1).float().tolist()  # [x, y, w, h, one score per class] x places
+        return boxes, dict(zip(self.classes, best))
 
     def __call__(self, im: Image.Image, always: int = 0) -> list[dict]:
         """Boxes on `im` as fractions of its width/height, strongest first.

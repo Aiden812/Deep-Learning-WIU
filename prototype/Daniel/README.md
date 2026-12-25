@@ -1,6 +1,6 @@
 # SmileCheck SG: front-end prototype
 
-A patient-facing web page that covers the Detection, Understanding and Action gaps from the brief, with Cost as a one-line placeholder. Photos and videos (uploaded, dropped, or pasted with Ctrl+V) go through Daniel's models, using the same pipeline as the web demo in [`models/classifier/demo/Daniel/Codex`](../../models/classifier/demo/Daniel/Codex/README.md). The "Try a sample" chips still show simulated results.
+A patient-facing web page that covers the Detection, Understanding and Action gaps from the brief, with Cost as a one-line placeholder. Photos and videos (uploaded, dropped, or pasted with Ctrl+V) go through Daniel's models, using the mouth gate and YOLO detector from [`models/classifier/demo/Daniel/Codex`](../../models/classifier/demo/Daniel/Codex/README.md). The "Try a sample" chips still show simulated results.
 
 ## Run it
 
@@ -15,44 +15,41 @@ Jump straight to a sample result with `?demo=calculus`, `caries`, `discolouratio
 
 ## How a screening works
 
-`server.py` imports the demo's `app.py` instead of copying it, so both pages always run the same models, thresholds and preprocessing. There is no limit on how many photos or videos you add. Every photo, and every frame of every video, goes through:
+`server.py` imports the demo's mouth gate and detector instead of copying them. The demo's issue classifier isn't loaded or used: YOLO alone decides. There is no limit on how many photos or videos you add. Every photo, and every frame of every video, goes through:
 
 1. **Mouth gate** (`mouth_gate.py`): a close-up is used as it is. For a face photo, the gate crops to the mouth. A photo with no usable mouth is skipped and the page says why (no mouth, mouth closed, too small).
-2. **Issue gate** (`weights/Daniel/binary/best.pt`): p(issue), flagged at the checkpoint's tuned threshold (0.73).
-3. **YOLO detector** (`yolo_caries/weights/Daniel/best.pt`): runs only on flagged photos and outlines calculus, caries, hypodontia, mouth ulcers and discolouration.
+2. **YOLO detector** (`yolo_caries/weights/Daniel/best.pt`): outlines calculus, caries, hypodontia, mouth ulcers and discolouration, and scores each one.
 
-### Turning the classifier off
+What the score of the strongest box means:
 
-To screen with YOLO alone, skip step 2 in either of these ways:
+| Score | Result |
+| --- | --- |
+| Under 15% (`weak_conf` in `detector.py`) | *Looks healthy*. No boxes are drawn |
+| 15% to 45% | *Needs a check*, "Might be ...", with dashed boxes |
+| 45% and over (`conf` in `best.json`, 0.451 for the current model) | *Needs a check*, "Looks most like ..." |
 
-- **For the whole server:** set `PROTO_CLASSIFIER=0` before starting it (PowerShell: `$env:PROTO_CLASSIFIER = "0"; python prototype/Daniel/server.py`).
-- **For one page load:** open http://127.0.0.1:8713/?classifier=off. Use `?classifier=on` to force the classifier back on when the server runs with `PROTO_CLASSIFIER=0`. The page sends this as the `classifier` form field of `/api/predict`.
+On our test set, flagging from 15% caught all 2,315 photos with a condition and wrongly flagged 6.3% of the 621 healthy ones. Flagging from 45% caught 98.7% and wrongly flagged 1.8%. Expect worse on photos from other cameras: see [`benchmark/results/benchmark_report.md`](../../benchmark/results/benchmark_report.md).
 
-With the classifier off, YOLO runs on every photo and frame that passes the mouth gate:
-
-- A photo or frame is flagged when it has a box at or above the detector's operating point (`conf` in `best.json`, 0.361 for the current model). Video and multi-photo results are combined with the same rules as below.
-- The score is the strongest box's confidence. It is not a calibrated probability, so the ring text changes to say how strongly the clearest finding was outlined.
-- No best guesses are forced onto a photo. A photo YOLO finds clean shows no boxes, and weaker boxes on a healthy result aren't drawn.
-- The classifier is still loaded at startup, because the demo module loads it, but it isn't run. The server won't start with `PROTO_CLASSIFIER=0` if the detector can't load.
+The scores are how strongly YOLO reacted, not calibrated probabilities.
 
 Videos are decoded with OpenCV from a temporary file that is deleted when the request ends. Videos longer than `VIDEO_MAX_FRAMES` (default 1800, one minute at 30 fps) are sampled evenly down to that many frames. `/api/predict` streams NDJSON (a start line, one progress line per photo or frame, then the result), so the page shows a frame counter while a video runs.
 
 The results are then combined per source (each photo or video), then across sources:
 
-- **Video verdict:** a video counts as flagged when at least 10% of its readable frames are flagged (`VIDEO_FLAG_FRACTION`), and at least 2 frames, so one blurry frame can't flag a whole video. Its score is the k-th highest frame p(issue), which is at or above the threshold exactly when that many frames are flagged.
-- **Verdict:** if any photo or video is flagged, the screening says *Needs a check*, because an issue may show from only one angle. The ring shows the highest score. If nothing is flagged, it says *Looks healthy*, and the ring shows 1 − p(issue).
-- **Condition:** the strongest detector finding sets the condition shown and the Understand and Clinics sections. If it isn't confident, the name says "Might be" and the boxes are dashed. If the detector finds nothing, the page shows the generic *Worth a check* result.
-- **Bars:** each condition's strongest box confidence, pooled over the flagged photos and videos.
+- **Video verdict:** a video counts as flagged when at least 10% of its readable frames are flagged (`VIDEO_FLAG_FRACTION`), and at least 2 frames, so one blurry frame can't flag a whole video. The frame that decides is the k-th strongest one.
+- **Verdict:** if any photo or video is flagged, the screening says *Needs a check*, because an issue may show from only one angle. If nothing is flagged, it says *Looks healthy*. The ring shows the strongest score of any condition either way.
+- **Condition:** the strongest detector finding sets the condition shown and the Understand and Clinics sections. If it isn't confident, the name says "Might be" and the boxes are dashed.
+- **Bars:** each condition's strongest score over the flagged photos and videos (all of them when nothing is flagged). These are YOLO's real scores before any cut-off, so a condition with no box still shows its number.
 - **Hero photo:** the photo or video frame with the strongest finding, drawn with its boxes. Only that image is sent back, so long videos stay light.
 - **Notes:** skipped photos say why; each video gets a line like "60 of 60 frames checked, 45 worth a check".
 
-The demo's environment overrides apply here too: `DEMO_WEIGHTS` (the six-class `weights/Daniel/best.pt` also works, with probabilities averaged within each photo or video, then across them), `DEMO_MOUTH_GATE=0` and `DEMO_DETECTOR=0`. `VIDEO_MAX_FRAMES`, `VIDEO_FLAG_FRACTION` and `VIDEO_MAX_MB` (default 300) tune video handling. `PROTO_PORT` changes the port. If you change it, the page has to be opened from that same server.
+The demo's environment overrides apply here too: `DEMO_MOUTH_GATE=0` turns the mouth gate off, and `DEMO_DETECTOR` can point at other YOLO weights. `VIDEO_MAX_FRAMES`, `VIDEO_FLAG_FRACTION` and `VIDEO_MAX_MB` (default 300) tune video handling. `PROTO_PORT` changes the port. If you change it, the page has to be opened from that same server.
 
 ## Files
 
 | File | What it holds |
 | --- | --- |
-| `server.py` | Backend: serves the page, runs each photo and video frame through the demo's pipeline, streams progress and combines the results |
+| `server.py` | Backend: serves the page, runs each photo and video frame through the mouth gate and YOLO, streams progress and combines the results |
 | `run.bat` | Starts `server.py` on Windows |
 | `index.html` | Page structure: hero, screening, then (after a result) explainer and clinics and care |
 | `css/styles.css` | Neumorphic design tokens and components |

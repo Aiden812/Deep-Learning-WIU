@@ -1,6 +1,5 @@
 /* Screening logic, ported from prototype/Daniel/js/app.js (predict, fromModel, samples).
-   The server runs Daniel's pipeline from models/classifier/demo/Daniel:
-   mouth gate -> issue gate (p(issue) vs its tuned threshold) -> YOLO detector on flagged photos. */
+   The server runs a mouth gate, then the YOLO detector, on every photo and video frame. */
 import { Image, Platform } from "react-native";
 import { streamPredict } from "./api";
 import { CLASS_ORDER, CONDITIONS, type ConditionKey } from "./data";
@@ -20,8 +19,19 @@ export type MediaItem = {
 export type Labelled = MediaItem & { label: string };
 
 export type Note = { icon: IconName; bold: string; text: string };
-export type DetBox = { class: string; display_name: string; conf: number; confident: boolean; box: [number, number, number, number] };
+type Point = [number, number];
+export type DetBox = { class: string; display_name: string; conf: number; confident: boolean; box: [number, number, number, number]; quad?: Point[] };
 export type DetView = { src: string; w: number; h: number; boxes: DetBox[] };
+/* One moment of a video that was checked, with its outlines as fractions of the full picture. */
+export type Frame = { t: number; boxes: DetBox[] };
+/* One photo or video to look through on the result page. `top` is its own strongest sign, if it was flagged. */
+export type Slide = {
+  kind: MediaKind; label: string; uri: string; thumb: string | null;
+  skipped?: string;       // why it wasn't checked
+  top?: { key: ConditionKey; confident: boolean };
+  view?: DetView | null;
+  video?: { w: number; h: number; start: number; frames: Frame[] };
+};
 export type Bar = { key: ConditionKey; value: number };
 export type Ring = { value: number; title?: string; text?: string };
 
@@ -32,6 +42,9 @@ export type Result = {
   demo?: boolean;
   photoUrl?: string | null;
   view?: DetView | null;
+  /* Everything that was added, in order, for this visit only: history keeps one photo. */
+  slides?: Slide[];
+  shown?: number;         // the slide the result came from
   kicker?: string;
   ring?: Ring;
   bars?: Bar[];
@@ -43,7 +56,9 @@ export type Result = {
 /* `retry`: the server failed, not the photo, so the same photos can be sent again. */
 export type Unclear = { unclear: true; media: Labelled; title?: string; why: string; retry?: boolean };
 
-export const LOW_CONFIDENCE = 0.55;
+export const LOW_CONFIDENCE = 0.55; // for the simulated samples
+// 0.16 -> "16%". Small scores keep their real size instead of rounding to 0%.
+export const percent = (v: number) => (v >= 0.01 || v <= 0 ? `${Math.round(v * 100)}%` : v >= 0.001 ? `${(v * 100).toFixed(1)}%` : "<0.1%");
 export const VIDEO_EXT = /\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i;
 
 export function kindOf(mime: string | undefined | null, name = ""): MediaKind | null {
@@ -72,11 +87,6 @@ export function describe(list: MediaItem[]): string {
     .map(([k, w]) => `${n[k]} ${w}${n[k] > 1 ? "s" : ""}`).join(" and ");
 }
 
-// Six-class checkpoint names (if the server runs with DEMO_WEIGHTS=...best.pt) -> this app's keys.
-const MODEL_KEYS: Record<string, ConditionKey> = {
-  calculus: "calculus", caries: "caries", hypodontia: "hypodontia",
-  mouth_ulcer: "ulcer", normal: "normal", tooth_discoloration: "discolouration",
-};
 // YOLO detector classes -> this app's keys.
 export const DET_KEYS: Record<string, ConditionKey> = {
   Calculus: "calculus", Caries: "caries", Hypodontia: "hypodontia",
@@ -110,7 +120,6 @@ async function filePart(m: MediaItem): Promise<any> {
 // server, which runs every photo and every video frame through the pipeline and combines them.
 export async function predict(
   list: Labelled[],
-  classifier: string | null,
   onProgress?: (done: number, total: number | null) => void,
   signal?: AbortSignal,
 ): Promise<Result | Unclear> {
@@ -129,7 +138,6 @@ export async function predict(
     if (Platform.OS === "web") form.append("files", part, name);
     else form.append("files", part);
   }
-  if (classifier) form.append("classifier", classifier);
   let out: any;
   try {
     out = await streamPredict(form, onProgress, signal);
@@ -141,14 +149,54 @@ export async function predict(
       why: msg || "The server isn't responding. Please try again in a moment.",
     };
   }
-  return fromModel(out, send, skipped);
+  const res = await fromModel(out, send, skipped);
+  if (!("unclear" in res)) {
+    res.slides = await Promise.all(list.map((m) => slideOf(out, m, send.findIndex((x) => x.id === m.id), skipped.find((x) => x.id === m.id)?.why)));
+    const from = out.photos.find((p: any) => p.index === out.show_photo).source;
+    res.shown = list.findIndex((m) => m.id === send[from].id);
+  }
+  return res;
+}
+
+const strongest = (boxes: DetBox[]): DetBox | undefined => boxes.slice().sort((a, b) => +b.confident - +a.confident || b.conf - a.conf)[0];
+// Confident boxes, or the weaker ones when nothing is confident.
+const drawn = (boxes: DetBox[]) => (boxes.some((b) => b.confident) ? boxes.filter((b) => b.confident) : boxes);
+
+async function slideOf(out: any, m: Labelled, index: number, why?: string): Promise<Slide> {
+  const slide: Slide = { kind: m.kind, label: m.label, uri: m.uri, thumb: m.thumb };
+  if (index < 0) return { ...slide, skipped: cap(why ?? "it couldn't be checked.") };
+  const source = out.sources[index];
+  if (!source.accepted) return { ...slide, skipped: cap(reasonOf(source.reasons)) };
+  const frames: any[] = out.photos.filter((p: any) => p.source === index);
+  // Like the result itself, a photo or video that wasn't flagged draws no boxes.
+  const boxesOf = (p: any): DetBox[] => (source.flagged && p.detection?.boxes) || [];
+  const top = strongest(frames.flatMap(boxesOf));
+  if (top && DET_KEYS[top.class]) slide.top = { key: DET_KEYS[top.class], confident: top.confident };
+  const best = top && frames.find((p) => boxesOf(p).includes(top));
+  slide.view = best ? await detectionView(best) : null;
+  if (m.kind === "video" && source.width) {
+    slide.video = {
+      w: source.width, h: source.height, start: best?.t ?? 0,
+      frames: frames.filter((p) => p.t !== null).map((p) => ({ t: p.t, boxes: drawn(boxesOf(p)).map((b) => onFullPicture(b, p.gate?.box)) })),
+    };
+  }
+  return slide;
+}
+
+/* On a face, the detector sees only the mouth, cut out and turned level. This puts its box back on the
+   whole picture: `corners` are the cut-out's, clockwise from its top left. */
+function onFullPicture(b: DetBox, corners?: Point[] | null): DetBox {
+  if (!corners) return b;
+  const [o, right, , down] = corners, [x1, y1, x2, y2] = b.box;
+  const at = (u: number, v: number): Point => [0, 1].map((i) => o[i] + u * (right[i] - o[i]) + v * (down[i] - o[i])) as Point;
+  return { ...b, quad: [at(x1, y1), at(x2, y1), at(x2, y2), at(x1, y2)] };
 }
 
 // Turns the server's combined result into what the result card draws.
 // `send` is what went to the server (same order as out.sources); `skipped` failed the quick check.
-async function fromModel(out: any, send: Labelled[], skipped: (Labelled & { why: string })[]): Promise<Result | Unclear> {
-  const reasonOf = (counts: Record<string, number>) => (GATE_REASONS[mostCommon(counts || {}) ?? ""] || [])[1] || "it couldn't be checked.";
+const reasonOf = (counts: Record<string, number>) => (GATE_REASONS[mostCommon(counts || {}) ?? ""] || [])[1] || "it couldn't be checked.";
 
+async function fromModel(out: any, send: Labelled[], skipped: (Labelled & { why: string })[]): Promise<Result | Unclear> {
   if (out.rejected) {
     const counts: Record<string, number> = {};
     out.sources.forEach((s: any) => Object.entries(s.reasons as Record<string, number>).forEach(([k, v]) => (counts[k] = (counts[k] || 0) + v)));
@@ -165,7 +213,7 @@ async function fromModel(out: any, send: Labelled[], skipped: (Labelled & { why:
     if (!s.accepted) {
       notes.push({ icon: s.kind === "video" ? "video-off" : "image-off", bold: m.label, text: ` skipped: ${reasonOf(s.reasons)}` });
     } else if (s.kind === "video") {
-      const flagged = out.task === "binary" && s.flagged_frames ? `, ${s.flagged_frames} worth a check` : "";
+      const flagged = s.flagged_frames ? `, ${s.flagged_frames} worth a check` : "";
       notes.push({ icon: "film", bold: m.label, text: `: ${s.accepted} of ${s.frames} frames checked${flagged}.` });
     }
   });
@@ -180,62 +228,43 @@ async function fromModel(out: any, send: Labelled[], skipped: (Labelled & { why:
       : !nVid ? `your ${nImg} photos` : !nImg ? `your ${nVid} videos` : `your photos and video${nVid > 1 ? "s" : ""}`,
   };
 
-  const what = res.what!, s = res.plural ? "" : "s";
+  const what = res.what!;
   const findings = (out.findings || []).filter((f: any) => DET_KEYS[f.class]);
   const top = findings[0];
   const shown = out.photos.find((p: any) => p.index === out.show_photo);
   const shownSrc = send[shown.source];
-  // A healthy verdict draws no boxes (without the classifier, YOLO's weak boxes would otherwise show).
-  res.view = out.task === "binary" && !out.flagged ? null : await detectionView(shown);
+  // A healthy verdict draws no boxes (a video can have a few weak ones without being flagged).
+  res.view = !out.flagged ? null : await detectionView(shown);
   res.photoUrl = shown.image || (shownSrc.kind === "image" ? shownSrc.uri : shownSrc.thumb);
 
-  if (out.task === "binary") {
-    // With the classifier off, p is the strongest YOLO box confidence, not a calibrated p(issue).
-    const p: number = out.p_issue, detOnly = out.classifier === false;
-    if (!out.flagged) {
-      res.key = "normal";
-      res.kicker = "Our screening says";
-      res.ring = {
-        value: 1 - p, title: "Looks healthy", text: detOnly
-          ? `Nothing in ${what} was outlined clearly enough to flag. A dentist must confirm.`
-          : `How likely ${what} show${s} none of the five conditions. A dentist must confirm.`,
-      };
-      res.bars = [{ key: "normal", value: 1 - p }, { key: "check", value: p }];
-      if (p >= 0.5) res.lowConf = "It's a close call. Try a brighter, closer shot, or ask a dentist at your next check-up.";
-    } else {
-      res.key = top ? DET_KEYS[top.class] : "check";
-      res.kicker = top?.confident ? "Looks most like" : top ? "Might be" : "Our screening says";
-      res.ring = {
-        value: p, title: "Needs a check", text: detOnly
-          ? `How strongly the clearest finding in ${what} was outlined.`
-          : `How likely ${what} show${s} something a dentist should look at.`,
-      };
-      if (out.detector_ran) {
-        // Strongest outline per condition, pooled over the photos and frames.
-        const conf: Record<string, number> = Object.fromEntries(findings.map((f: any) => [DET_KEYS[f.class], f.conf]));
-        res.bars = DET_ORDER.map((k) => ({ key: k, value: conf[k] || 0 }));
-        res.barsTitle = "How strongly each condition was outlined";
-      }
-      if (!top) res.lowConf = "We couldn't tell which condition it is. A dentist should take a look.";
-      else if (!top.confident) res.lowConf = "We're not sure what this is. The dashed outlines are only best guesses, and it may be nothing. A check-up will tell.";
-    }
+  // YOLO's strongest score for each condition, with no cut-off, so nothing shows a made-up 0%.
+  res.bars = DET_ORDER.map((k) => ({ key: k, value: (out.scores[Object.keys(DET_KEYS).find((c) => DET_KEYS[c] === k)!] as number) ?? 0 }));
+  res.barsTitle = "How strongly each condition showed";
+  const value = Math.max(...res.bars.map((b) => b.value));
+  const flagAt = percent(out.threshold), sureAt = percent(out.detector_conf);
+  if (out.flagged && top) {
+    res.key = DET_KEYS[top.class];
+    res.kicker = top.confident ? "Looks most like" : "Might be";
+    res.ring = { value, title: "Strongest sign", text: `How strongly the clearest sign showed in ${what}. We flag from ${flagAt}, and are confident from ${sureAt}.` };
+    if (!top.confident) res.lowConf = `This looks most like ${res.key === "ulcer" ? "a " : ""}${CONDITIONS[res.key].name.toLowerCase()}, but we're not certain. A dentist can confirm.`;
   } else {
-    // Six-class checkpoint: averaged probabilities, abstain below its threshold.
-    res.key = MODEL_KEYS[out.class_name] || "check";
-    res.bars = Object.entries(out.probs as Record<string, number>)
-      .map(([n, v]) => ({ key: MODEL_KEYS[n], value: v })).filter((b) => b.key);
-    res.ring = { value: out.confidence };
-    if (out.abstain) res.lowConf = "The model isn't sure. Try a brighter, closer shot.";
+    res.key = "normal";
+    res.kicker = "Our screening says";
+    res.ring = {
+      value, title: "Strongest sign",
+      text: value >= out.threshold ? "The strongest sign in any one frame. It showed in too few frames to flag. A dentist must confirm."
+        : `The strongest sign of any condition in ${what}. We only flag from ${flagAt}. A dentist must confirm.`,
+    };
   }
   return res;
 }
 
-// The detector's image of the shown photo with its boxes (confident ones, or the best guesses
-// when nothing is confident), drawn as an SVG so the boxes stay aligned at any size.
+// The detector's image of the shown photo with its boxes (confident ones, or the weaker
+// ones when nothing is confident), drawn as an SVG so the boxes stay aligned at any size.
 async function detectionView(photo: any): Promise<DetView | null> {
   const det = photo?.detection;
   if (!det || !det.boxes.length || !det.image) return null;
-  const boxes: DetBox[] = det.n_confident ? det.boxes.filter((b: DetBox) => b.confident) : det.boxes;
+  const boxes = drawn(det.boxes);
   try {
     const { w, h } = await imageSize(det.image);
     return { src: det.image, w, h, boxes };
@@ -272,7 +301,7 @@ export function demoResult(key: ConditionKey): Result {
 // What history keeps: the result without its picture, which is saved separately as one photo.
 // The detector's boxes are fractions of the picture, so they still line up on the smaller saved copy.
 export function toRecord(r: Result) {
-  const { photoUrl: _photo, view, demo: _demo, ...rest } = r;
+  const { photoUrl: _photo, view, demo: _demo, slides: _slides, shown: _shown, ...rest } = r;
   return { ...rest, view: view ? { w: view.w, h: view.h, boxes: view.boxes } : null };
 }
 

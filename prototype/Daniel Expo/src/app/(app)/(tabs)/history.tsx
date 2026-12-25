@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { Empty, Loading, Message } from "../../../components/forms";
+import { Enter } from "../../../components/motion";
 import { SavedCard } from "../../../components/SavedCard";
 import { BackNext, Page } from "../../../components/Shell";
 import { Btn, Chip, T } from "../../../components/ui";
@@ -47,10 +48,10 @@ export default function History() {
             </ScrollView>
           )}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
-            {list.slice(0, limit).map((x) => (
-              <View key={x.id} style={{ width: layout.wide ? "48.5%" : "100%" }}>
+            {list.slice(0, limit).map((x, i) => (
+              <Enter key={x.id} delay={(i % PAGE) * 40} style={{ width: layout.wide ? "48.5%" : "100%" }}>
                 <SavedCard item={x} selected={picked ? chosen.includes(x.id) : undefined} onPress={() => (picked ? pick(x.id) : router.push(`/result/${x.id}`))} />
-              </View>
+              </Enter>
             ))}
           </View>
           {list.length > limit && <Btn label="Show more" variant="soft" onPress={() => setLimit(limit + PAGE)} style={{ alignSelf: "center" }} />}

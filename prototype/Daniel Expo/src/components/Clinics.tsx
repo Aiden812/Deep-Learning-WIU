@@ -8,6 +8,7 @@ import { Icon, type IconName } from "../icons";
 import { C, R, SHADOW } from "../theme";
 import ClinicMap from "./map/ClinicMap";
 import type { MapState } from "./map/mapHtml";
+import { Pop, Press, Reveal, useReducedMotion } from "./motion";
 import { Art, Btn, Card, CardTitle, Chip, T, open, type Layout } from "./ui";
 
 export type Filter = "best" | "all" | ClinicType;
@@ -75,6 +76,7 @@ function clinicsForView(key: ConditionKey, loc: Place, filter: Filter) {
 
 export function ClinicFinder({ layout, conditionKey }: Props) {
   const p = { ...useClinicFinder(), conditionKey };
+  const still = useReducedMotion();
   const [areaOpen, setAreaOpen] = useState(false);
   const c = CONDITIONS[p.conditionKey];
   const list = useMemo(() => clinicsForView(p.conditionKey, p.location, p.filter), [p.conditionKey, p.location, p.filter]);
@@ -98,11 +100,11 @@ export function ClinicFinder({ layout, conditionKey }: Props) {
           {filters.map((f) => <Chip key={f.k} label={f.label} icon={f.icon} small dark active={p.filter === f.k} onPress={() => p.onFilter(f.k)} />)}
         </ScrollView>
         <View style={s.mapTools}>
-          <Pressable onPress={() => setAreaOpen(true)} style={s.areaPick} accessibilityRole="button" accessibilityLabel={`Choose your area, now ${p.areaLabel}`}>
+          <Press onPress={() => setAreaOpen(true)} style={s.areaPick} accessibilityRole="button" accessibilityLabel={`Choose your area, now ${p.areaLabel}`}>
             <Icon name="map-pin" size={16} />
             <T w={500} size={14}>Area</T>
             <View style={s.areaValue}><T size={14}>{p.areaLabel}</T><Icon name="chevron-down" size={14} /></View>
-          </Pressable>
+          </Press>
           <Btn label="Use my location" icon="locate-fixed" variant="soft" size="sm" onPress={p.onLocate} />
         </View>
       </View>
@@ -124,9 +126,8 @@ export function ClinicFinder({ layout, conditionKey }: Props) {
           const dest = encodeURIComponent(`${x.sample ? "CHAS dental clinic " : x.name + " "}${x.addr} Singapore`);
           const active = p.activeClinic === x.id;
           return (
-            <Pressable key={x.id} onPress={() => p.onFocusClinic(x.id)} accessibilityLabel={`${x.name}, ${x.km.toFixed(1)} kilometres. Show on map`}
-              style={({ hovered }: any) => [s.clinic, (hovered || active) && { transform: [{ translateY: -2 }] },
-                active && { boxShadow: `0 0 0 3px ${C.u3}, ${SHADOW.raiseSm}` }]}>
+            <Reveal key={x.id} from={16} delay={i * 50}><Press to={0.98} lift={3} onPress={() => p.onFocusClinic(x.id)} accessibilityLabel={`${x.name}, ${x.km.toFixed(1)} kilometres. Show on map`}
+              style={[s.clinic, active && { boxShadow: `0 0 0 3px ${C.u3}, ${SHADOW.raiseSm}` }]}>
               <View style={[s.clinicNum, x.best && { backgroundColor: C.peach2 }]}>
                 <T w={600} color={x.best ? C.ink : "#fff"}>{i + 1}</T>
               </View>
@@ -149,13 +150,13 @@ export function ClinicFinder({ layout, conditionKey }: Props) {
                   {x.sample && <LinkText label="Find on CHAS" url="https://www.chas.sg/clinic-locator" />}
                 </View>
               </View>
-            </Pressable>
+            </Press></Reveal>
           );
         })}
       </View>
-      <Pressable onPress={() => open("https://www.chas.sg/clinic-locator")} accessibilityRole="link" style={s.more}>
+      <Press onPress={() => open("https://www.chas.sg/clinic-locator")} accessibilityRole="link" style={s.more}>
         <Icon name="search" /><T w={500}>All CHAS dental clinics</T><Icon name="external-link" />
-      </Pressable>
+      </Press>
     </Card>
   );
 
@@ -166,20 +167,20 @@ export function ClinicFinder({ layout, conditionKey }: Props) {
         {twoCol ? <View style={{ flex: 1, minWidth: 0 }}>{clinicCard}</View> : clinicCard}
       </View>
 
-      <Modal visible={areaOpen} transparent animationType="fade" onRequestClose={() => setAreaOpen(false)}>
+      <Modal visible={areaOpen} transparent animationType={still ? "none" : "fade"} onRequestClose={() => setAreaOpen(false)}>
         <Pressable style={s.backdrop} onPress={() => setAreaOpen(false)}>
-          <Pressable style={s.sheet} onPress={() => {}}>
+          <Pop open={areaOpen} style={{ width: "100%", maxWidth: 380 }}><Pressable style={s.sheet} onPress={() => {}}>
             <T w={500} size={20} style={{ marginBottom: 8 }}>Choose your area</T>
             <ScrollView style={{ maxHeight: 420 }}>
               {AREAS.map((a) => (
-                <Pressable key={a.label} onPress={() => { p.onArea(a.label); setAreaOpen(false); }}
+                <Press key={a.label} to={0.98} onPress={() => { p.onArea(a.label); setAreaOpen(false); }}
                   style={[s.areaRow, a.label === p.areaLabel && { backgroundColor: C.peach }]}>
                   <T w={a.label === p.areaLabel ? 500 : 400}>{a.label}</T>
                   {a.label === p.areaLabel && <Icon name="check" />}
-                </Pressable>
+                </Press>
               ))}
             </ScrollView>
-          </Pressable>
+          </Pressable></Pop>
         </Pressable>
       </Modal>
     </View>
@@ -191,12 +192,12 @@ export function HomeCare({ layout, conditionKey }: Props) {
     <Card narrow={layout.narrow}>
       <CardTitle>Home care that helps</CardTitle>
       <View style={s.products}>
-        {CONDITIONS[conditionKey].products.map((pr) => {
+        {CONDITIONS[conditionKey].products.map((pr, i) => {
           const item = PRODUCTS[pr.id];
           const q = encodeURIComponent(item.search + " Singapore");
           return (
-            <Pressable key={pr.id} onPress={() => open(`https://www.google.com/search?tbm=shop&q=${q}`)} accessibilityRole="link"
-              style={({ hovered }: any) => [s.product, { flexBasis: layout.narrow ? "100%" : 240 }, hovered && { transform: [{ translateY: -2 }] }]}>
+            <Reveal key={pr.id} delay={i * 60} style={{ flexGrow: 1, flexBasis: layout.narrow ? "100%" : 240 }}><Press to={0.98} lift={3} onPress={() => open(`https://www.google.com/search?tbm=shop&q=${q}`)} accessibilityRole="link"
+              style={s.product}>
               <View style={s.productArt}><Art xml={product(pr.id)} style={{ width: 58, height: 58 }} /></View>
               <View style={{ flex: 1 }}>
                 <T w={500} style={{ lineHeight: 21 }}>{item.name}</T>
@@ -205,7 +206,7 @@ export function HomeCare({ layout, conditionKey }: Props) {
                   <T w={500} size={14}>Find in shops</T><Icon name="arrow-up-right" size={16} />
                 </View>
               </View>
-            </Pressable>
+            </Press></Reveal>
           );
         })}
       </View>
@@ -215,9 +216,9 @@ export function HomeCare({ layout, conditionKey }: Props) {
 
 function LinkText({ label, url }: { label: string; url: string }) {
   return (
-    <Pressable onPress={() => open(url)} accessibilityRole="link" style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 8, paddingHorizontal: 4 }}>
+    <Press onPress={() => open(url)} accessibilityRole="link" style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 8, paddingHorizontal: 4 }}>
       <T w={500} size={14}>{label}</T><Icon name="arrow-up-right" size={16} />
-    </Pressable>
+    </Press>
   );
 }
 

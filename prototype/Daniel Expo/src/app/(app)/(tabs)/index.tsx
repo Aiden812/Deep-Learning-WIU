@@ -4,16 +4,16 @@ import { StyleSheet, View } from "react-native";
 import { Message, Row } from "../../../components/forms";
 import { SavedCard } from "../../../components/SavedCard";
 import { HeroArt, Page, SafetyLine } from "../../../components/Shell";
+import { useSmiley } from "../../../components/Smiley";
 import { Btn, Card, T } from "../../../components/ui";
 import { isCondition } from "../../../screening";
 import { useAuth } from "../../../state/auth";
 import { useScreenings } from "../../../state/screenings";
 import { takeDemoParam, useServer } from "../../../state/server";
-import { useChat } from "../../../state/chat";
 import { C, R } from "../../../theme";
 
 export default function Home() {
-  const chat = useChat();
+  const chat = useSmiley();
   const router = useRouter();
   const { user } = useAuth();
   const { status, meta } = useServer();
@@ -53,7 +53,7 @@ export default function Home() {
             </View>
             <Card style={[{ padding: 10 }, layout.wide && { flex: 1 }]}>
               <Row icon="map-pin" title="Find a clinic" text="CHAS clinics, polyclinics and specialists" onPress={() => router.navigate("/clinics")} />
-              {meta?.features?.ask && <Row icon="sparkles" title="Ask SmileCheck AI" text="Chat about teeth, treatment and costs" onPress={() => chat?.({})} />}
+              {chat && <Row icon="sparkles" title="Ask Smiley" text="Chat about teeth, treatment and costs" onPress={() => chat()} />}
               {meta?.recon && <Row icon="box" title="Build a 3D view" text="From a slow, guided video" onPress={() => router.push("/scan")} />}
             </Card>
           </View>

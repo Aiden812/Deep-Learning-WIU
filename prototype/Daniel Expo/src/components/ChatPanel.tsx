@@ -1,12 +1,14 @@
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatContext, type Topic } from "../state/chat";
 import { useRouter } from "expo-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { api, errorText } from "../api";
 import { range } from "./costs";
 import { Message } from "./forms";
+import { Dots, Enter, Pop, Press, useReducedMotion } from "./motion";
 import { RoundBtn } from "./Shell";
+import { SmileyFace } from "./Smiley";
 import { Btn, T, open } from "./ui";
 import { CONDITIONS } from "../data";
 import { isCondition } from "../screening";
@@ -20,12 +22,18 @@ type Answer = {
 };
 type Item = { n: number; question: string; answer: Answer | null; error: string | null };
 
+/* Gives every page a way to open Smiley. There is none until someone is signed in and has saved their
+   recovery code, and a conversation ends with the session it was had in. */
 export function ChatProvider({ children }: { children: ReactNode }) {
+  const { user, recoveryCode } = useAuth();
+  const who = user && !recoveryCode ? user.email : null;
   const [topic, setTopic] = useState<Topic>();
   const [visible, setVisible] = useState(false);
-  return <ChatContext.Provider value={(next = {}) => { setTopic(next); setVisible(true); }}>
+  useEffect(() => { setTopic(undefined); setVisible(false); }, [who]);
+  const show = useCallback((next: Topic = {}) => { setTopic(next); setVisible(true); }, []);
+  return <ChatContext.Provider value={who ? show : null}>
     {children}
-    {topic && <ChatPanel key={topic.id ?? "general"} params={topic} visible={visible} close={() => setVisible(false)} />}
+    {who && topic && <ChatPanel key={`${who} ${topic.id ?? "general"}`} params={topic} visible={visible} close={() => setVisible(false)} />}
   </ChatContext.Provider>;
 }
 
@@ -67,40 +75,43 @@ function ChatPanel({ params, visible, close }: { params: Topic; visible: boolean
     }
   };
 
+  const still = useReducedMotion();
   const result = condition ? CONDITIONS[condition].name : null;
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={close} onShow={() => scroll.current?.scrollToEnd({ animated: false })}>
+    <Modal visible={visible} transparent animationType={still ? "none" : "fade"} onRequestClose={close} onShow={() => scroll.current?.scrollToEnd({ animated: false })}>
       <View style={{ flex: 1, alignItems: "flex-end", backgroundColor: "rgba(23,21,19,0.28)" }}>
         <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={close} />
+        <Pop open={visible} side style={{ width: "100%", maxWidth: 450, flex: 1 }}>
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={{ width: "100%", maxWidth: 450, flex: 1, backgroundColor: C.bg, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+          style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <View style={[s.bar, { padding: 18, backgroundColor: C.surface }]}>
+            <View style={s.face}><SmileyFace size={26} blink={visible} /></View>
             <View style={{ flex: 1 }}>
-              <T w={600} size={21} accessibilityRole="header">SmileCheck AI</T>
-              <T size={14} color={C.ink2}>{result ? `Screening: ${result}` : "Dental questions"}</T>
+              <T w={600} size={21} accessibilityRole="header">Smiley</T>
+              <T size={14} color={C.ink2}>{result ? `Screening: ${result}` : "Your AI dental helper"}</T>
             </View>
-            {!!items.length && <Pressable disabled={busy} accessibilityRole="button" onPress={() => { setItems([]); setText(""); }} style={{ padding: 10 }}>
+            {!!items.length && <Press disabled={busy} accessibilityRole="button" onPress={() => { setItems([]); setText(""); }} style={{ padding: 10 }}>
               <T size={15} color={busy ? C.ink3 : C.ink}>Clear</T>
-            </Pressable>}
-            <RoundBtn icon="x" label="Close chat" onPress={close} />
+            </Press>}
+            <RoundBtn icon="x" label="Close Smiley" onPress={close} />
           </View>
           <ScrollView ref={scroll} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 24 }}
-            onContentSizeChange={() => { if (items.length) scroll.current?.scrollToEnd({ animated: false }); }}>
+            onContentSizeChange={() => { if (items.length) scroll.current?.scrollToEnd({ animated: !still }); }}>
             {!items.length && <View style={{ gap: 18, paddingTop: 16 }}>
               <T size={26} w={500}>{result ? "What would you like to know about your result?" : "What’s on your mind about your teeth?"}</T>
               <T size={16} color={C.ink2}>Ask about symptoms, treatment or costs in Singapore. I’ll show you the sources behind each answer.</T>
-              <View style={s.ideas}>{ideas.map((q) => <Pressable key={q} accessibilityRole="button" onPress={() => ask(q)}
-                style={({ pressed }) => [s.idea, pressed && { backgroundColor: C.peach2 }]}><T w={500} size={15}>{q}</T></Pressable>)}</View>
+              <View style={s.ideas}>{ideas.map((q, i) => <Enter key={q} from={12} delay={120 + i * 60}><Press accessibilityRole="button" onPress={() => ask(q)}
+                style={({ pressed }) => [s.idea, pressed && { backgroundColor: C.peach2 }]}><T w={500} size={15}>{q}</T></Press></Enter>)}</View>
             </View>}
             {items.map((x) => <View key={x.n} style={{ gap: 14 }}>
-              <View style={{ alignSelf: "flex-end", maxWidth: "90%", padding: 14, borderRadius: 20, borderBottomRightRadius: 4, backgroundColor: C.dark }}>
+              <Enter from={24} style={{ alignSelf: "flex-end", maxWidth: "90%", padding: 14, borderRadius: 20, borderBottomRightRadius: 4, backgroundColor: C.dark }}>
                 <T size={16} color={C.onDark}>{x.question}</T>
-              </View>
-              {!x.answer && !x.error && <T color={C.ink2} accessibilityLiveRegion="polite">Checking dental references…</T>}
+              </Enter>
+              {!x.answer && !x.error && <Enter from={10} delay={200} style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><Dots /><T color={C.ink2} accessibilityLiveRegion="polite">Checking dental references…</T></Enter>}
               {x.error && <Message tone="error">{x.error}</Message>}
               {x.answer?.mode === "extractive" && <T size={14} color={C.ink2}>Reference excerpts · No AI reply</T>}
-              {x.answer && <Reply a={x.answer} onCost={params.id ? () => { close(); router.navigate(`/result/${params.id}/cost`); } : undefined}
-                onClinics={() => { close(); router.navigate(params.id ? `/result/${params.id}/clinics` : "/clinics"); }} />}
+              {x.answer && <Enter from={14}><Reply a={x.answer} onCost={params.id ? () => { close(); router.navigate(`/result/${params.id}/cost`); } : undefined}
+                onClinics={() => { close(); router.navigate(params.id ? `/result/${params.id}/clinics` : "/clinics"); }} /></Enter>}
             </View>)}
           </ScrollView>
           <View style={{ padding: 16, gap: 10, backgroundColor: C.surface }}>
@@ -114,6 +125,7 @@ function ChatPanel({ params, visible, close }: { params: Topic; visible: boolean
             <T size={13} color={C.ink3}>{usesAi === null ? "" : usesAi ? "AI uses recent messages. " : "Reference mode. "}Leave out personal details. Not a diagnosis.</T>
           </View>
         </KeyboardAvoidingView>
+        </Pop>
       </View>
     </Modal>
   );
@@ -148,6 +160,7 @@ function Reply({ a, onCost, onClinics }: { a: Answer; onCost?: () => void; onCli
 
 const s = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", gap: 10 },
+  face: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: C.peach2 },
   input: { flex: 1, minWidth: 0, minHeight: 48, borderRadius: 24, paddingHorizontal: 20, backgroundColor: C.bg, borderWidth: 1.5, borderColor: "#cbbcaf", fontFamily: FONT[400], fontSize: 17, color: C.ink },
   ideas: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   idea: { minHeight: 44, justifyContent: "center", paddingHorizontal: 18, paddingVertical: 8, borderRadius: 22, backgroundColor: C.peach },

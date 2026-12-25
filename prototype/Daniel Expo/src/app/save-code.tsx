@@ -1,7 +1,7 @@
 import { Redirect } from "expo-router";
 import { useState } from "react";
-import { Pressable } from "react-native";
 import { CodeCard } from "../components/CodeCard";
+import { Press } from "../components/motion";
 import { BackNext, Page } from "../components/Shell";
 import { Card, Switch, T } from "../components/ui";
 import { useAuth } from "../state/auth";
@@ -18,11 +18,11 @@ export default function SaveCode() {
         <Card narrow={layout.narrow} style={{ gap: 22 }}>
           <CodeCard code={recoveryCode} />
           <T>Write it down, or keep it in a password manager.</T>
-          <Pressable accessibilityRole="switch" accessibilityState={{ checked: saved }} accessibilityLabel="I've saved my code" onPress={() => setSaved(!saved)}
+          <Press to={0.98} accessibilityRole="switch" accessibilityState={{ checked: saved }} accessibilityLabel="I've saved my code" onPress={() => setSaved(!saved)}
             style={{ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 44 }}>
             <Switch on={saved} />
             <T w={500}>I've saved my code</T>
-          </Pressable>
+          </Press>
         </Card>
       )}
     </Page>

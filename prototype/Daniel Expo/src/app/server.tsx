@@ -1,11 +1,11 @@
-/* The server address and the classifier switch. Open to everyone: a phone needs it before signing in. */
+/* The server address. Open to everyone: a phone needs it before signing in. */
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { describeBase, normaliseBase } from "../api";
-import { Choice, Confirm, Field, Message } from "../components/forms";
+import { Confirm, Field, Message } from "../components/forms";
 import { Page } from "../components/Shell";
-import { Btn, Card, CardTitle, Dot, T } from "../components/ui";
+import { Btn, Card, Dot, T } from "../components/ui";
 import { useAuth } from "../state/auth";
 import { useServer } from "../state/server";
 import { C } from "../theme";
@@ -13,7 +13,7 @@ import { C } from "../theme";
 export default function ServerPage() {
   const router = useRouter();
   const { user, forget } = useAuth();
-  const { base, status, classifier, setClassifier, connect, recheck } = useServer();
+  const { base, status, connect, recheck } = useServer();
   const [draft, setDraft] = useState(base);
   const [asking, setAsking] = useState(false);
   useEffect(() => setDraft(base), [base]);
@@ -40,11 +40,6 @@ export default function ServerPage() {
             <Field label="Server address" value={draft} onChangeText={setDraft} placeholder="192.168.1.5:8713" autoCapitalize="none" keyboardType="url"
               hint="The address server.py prints. Leave it empty to find the server automatically." onSubmitEditing={() => (user && change ? setAsking(true) : apply())} />
             <Btn label={change ? "Connect" : "Check again"} icon={change ? "server" : "refresh"} onPress={() => (!change ? recheck() : user ? setAsking(true) : apply())} />
-          </Card>
-          <Card narrow={layout.narrow}>
-            <CardTitle>Issue classifier</CardTitle>
-            <Choice label="For this visit" hint="With it off, only the detector decides." value={classifier ?? "default"} onChange={(v) => setClassifier(v === "default" ? null : v)}
-              options={[["default", "Server default"], ["on", "On"], ["off", "Off (YOLO only)"]]} />
           </Card>
           <Confirm visible={asking} title="Change server?" action="Change server" onClose={() => setAsking(false)} onConfirm={apply}
             text="Accounts belong to one server, so you'll be signed out here. Nothing is deleted." />

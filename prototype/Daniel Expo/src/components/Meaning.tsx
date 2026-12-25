@@ -4,6 +4,7 @@ import { conditionArt } from "../art";
 import { CONDITIONS, URGENCY_COLORS, URGENCY_LABELS, type ConditionKey } from "../data";
 import { Icon } from "../icons";
 import { C, R, SHADOW } from "../theme";
+import { PopIn, Reveal } from "./motion";
 import { Card, CardTitle, T, type Layout } from "./ui";
 
 export function UnderstandSection({ layout, conditionKey: key }: { layout: Layout; conditionKey: ConditionKey }) {
@@ -27,7 +28,9 @@ export function UnderstandSection({ layout, conditionKey: key }: { layout: Layou
             <CardTitle>How urgent?</CardTitle>
             <View style={s.meter}>
               {[0, 1, 2, 3].map((i) => (
-                <View key={i} style={[s.meterSeg, i < u.level ? { backgroundColor: URGENCY_COLORS[u.level - 1] } : { boxShadow: SHADOW.insetSm }]} />
+                <View key={i} style={[s.meterSeg, { boxShadow: SHADOW.insetSm }]}>
+                  {i < u.level && <PopIn from={0} delay={250 + i * 110} style={[StyleSheet.absoluteFill, { borderRadius: 999, backgroundColor: URGENCY_COLORS[u.level - 1] }]}>{null}</PopIn>}
+                </View>
               ))}
             </View>
             <View style={[s.meter, { height: undefined, marginTop: 8 }]}>
@@ -36,7 +39,7 @@ export function UnderstandSection({ layout, conditionKey: key }: { layout: Layou
               ))}
             </View>
             <View style={s.verdict}>
-              <View style={[s.urgencyIcon, { backgroundColor: URGENCY_COLORS[u.level - 1] }]}><Icon name={u.icon} size={28} color="#fff" /></View>
+              <PopIn delay={300} style={[s.urgencyIcon, { backgroundColor: URGENCY_COLORS[u.level - 1] }]}><Icon name={u.icon} size={28} color="#fff" /></PopIn>
               <View style={{ flex: 1 }}>
                 <T w={500} size={22} style={{ lineHeight: 26, letterSpacing: -0.2 }}>{u.title}</T>
                 <T size={15} color={C.ink2} style={{ marginTop: 4 }}>{u.detail}</T>
@@ -49,11 +52,11 @@ export function UnderstandSection({ layout, conditionKey: key }: { layout: Layou
           <Card narrow={layout.narrow} style={twoCol && { flex: 1 }}>
             <CardTitle>{c.headings?.causes || "How it happens"}</CardTitle>
             <View style={{ gap: 14 }}>
-              {c.causes.map((x) => (
-                <View key={x.text} style={s.cause}>
+              {c.causes.map((x, i) => (
+                <Reveal key={x.text} from={16} delay={i * 70} style={s.cause}>
                   <View style={s.causeIcon}><Icon name={x.icon} size={22} /></View>
                   <T style={{ flex: 1 }}>{x.text}</T>
-                </View>
+                </Reveal>
               ))}
             </View>
           </Card>,
@@ -65,14 +68,14 @@ export function UnderstandSection({ layout, conditionKey: key }: { layout: Layou
                 const col = key === "normal" ? C.u1 : URGENCY_COLORS[sev];
                 const last = i === n - 1;
                 return (
-                  <View key={st.label} style={[s.flowItem, !last && { paddingBottom: 18 }]}>
+                  <Reveal key={st.label} from={16} delay={i * 110} style={[s.flowItem, !last && { paddingBottom: 18 }]}>
                     {!last && <View style={s.flowLine} />}
                     <View style={[s.flowDot, { backgroundColor: col }]}><Icon name={st.icon} size={22} color="#fff" /></View>
                     <View style={{ flex: 1, paddingTop: 2 }}>
                       <T w={500} style={{ lineHeight: 21 }}>{st.label}</T>
                       <T size={14} color={C.ink3}>{st.time}</T>
                     </View>
-                  </View>
+                  </Reveal>
                 );
               })}
             </View>

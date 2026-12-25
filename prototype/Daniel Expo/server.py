@@ -3,7 +3,7 @@
 The API is prototype/Daniel/server.py's, imported rather than copied: the same /api/predict,
 /api/meta and /api/health functions, so this app and the original page always run the same
 models, thresholds, video handling and result combining. All of that server's environment
-settings (PROTO_CLASSIFIER, VIDEO_MAX_FRAMES, DEMO_WEIGHTS, ...) apply here too.
+settings (VIDEO_MAX_FRAMES, DEMO_DETECTOR, ...) apply here too.
 
 What this file adds:
   * serves the exported web app (`npx expo export -p web` -> dist/) at /
@@ -47,7 +47,7 @@ proto = sys.modules.get("smilecheck_proto")
 if proto is None:
     _spec = importlib.util.spec_from_file_location("smilecheck_proto", PROTO_SERVER)
     proto = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(proto)  # loads the classifier, mouth gate and detector once
+    _spec.loader.exec_module(proto)  # loads the mouth gate and detector once
     sys.modules["smilecheck_proto"] = proto
 
 app = FastAPI(title="SmileCheck SG (Expo)", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -151,16 +151,7 @@ def address() -> tuple[str, int]:
 
 
 def banner(host: str, port: int) -> None:
-    demo = proto.demo
-    if not proto.CLASSIFIER_DEFAULT:
-        print(f"classifier: off (PROTO_CLASSIFIER=0) | detector only, flag box conf>={demo.DETECTOR.conf:.2f}")
-    elif demo.TASK == "binary":
-        print(f"classifier: {demo.BACKBONE} issue gate on {demo.DEVICE} | flag p(issue)>={demo.ABSTAIN_THRESHOLD:.2f}")
-    else:
-        print(f"classifier: {demo.BACKBONE} ({len(demo.CLASSES)} classes) on {demo.DEVICE}")
-    print("mouth gate: " + ("on" if demo.GATE else f"off ({demo.GATE_ERROR or 'DEMO_MOUTH_GATE=0'})"))
-    print("detector: " + (f"on ({demo.DETECTOR.run}, conf>={demo.DETECTOR.conf:.2f})" if demo.DETECTOR
-                          else f"off ({demo.DETECTOR_ERROR or 'DEMO_DETECTOR=0'})"))
+    proto.print_models()
     print("web app: " + ("dist/ (exported build)" if (DIST / "index.html").exists()
                          else "not built (run `npx expo export -p web` in prototype/Daniel Expo)"))
     if RECON_META:

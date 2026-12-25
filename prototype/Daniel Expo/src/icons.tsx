@@ -14,6 +14,9 @@ import CameraIcon from "lucide-react-native/icons/camera";
 import CandyIcon from "lucide-react-native/icons/candy";
 import CheckIcon from "lucide-react-native/icons/check";
 import ChevronDownIcon from "lucide-react-native/icons/chevron-down";
+import ChevronLeftIcon from "lucide-react-native/icons/chevron-left";
+import PauseIcon from "lucide-react-native/icons/pause";
+import PlayIcon from "lucide-react-native/icons/play";
 import CigaretteIcon from "lucide-react-native/icons/cigarette";
 import CircleCheckIcon from "lucide-react-native/icons/circle-check";
 import CircleDotIcon from "lucide-react-native/icons/circle-dot";
@@ -92,7 +95,10 @@ const ICONS = {
   "arrow-left": ArrowLeftIcon,
   "arrow-right": ArrowRightIcon,
   "box": BoxIcon,
+  "chevron-left": ChevronLeftIcon,
   "chevron-right": ChevronRightIcon,
+  "pause": PauseIcon,
+  "play": PlayIcon,
   "circle-user": CircleUserIcon,
   "copy": CopyIcon,
   "download": DownloadIcon,

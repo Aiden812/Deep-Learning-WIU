@@ -3,13 +3,16 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { Confirm, Message } from "../../../../components/forms";
+import { Press } from "../../../../components/motion";
 import { ResultBody } from "../../../../components/ResultBody";
 import { ResultPage } from "../../../../components/ResultPage";
 import { day, time } from "../../../../components/SavedCard";
 import { SafetyLine } from "../../../../components/Shell";
-import { Btn } from "../../../../components/ui";
+import { Btn, T } from "../../../../components/ui";
+import { Icon } from "../../../../icons";
 import { useScreenings } from "../../../../state/screenings";
 import { useServer } from "../../../../state/server";
+import { C } from "../../../../theme";
 
 export default function ResultStep() {
   const router = useRouter();
@@ -22,10 +25,18 @@ export default function ResultStep() {
     <ResultPage step={4} title="Your result">
       {(result, layout, { savedId, savedAt, saveError, guided }, id) => {
         const other = savedId ? saved?.find((x) => x.id !== savedId) : null;
+        const canBuild = guided && meta?.recon && lastVideo && result.key !== "normal";
         return (
           <>
             {result.demo && <Message>This is a made-up sample. It isn't saved to your history.</Message>}
-            {savedAt && <Message tone="good">{guided ? "Saved to your history" : "Checked"} on {day(savedAt)}, {time(savedAt)}.</Message>}
+            {savedAt && (
+              <Message tone="good" aside={savedId && (
+                <Press accessibilityRole="button" accessibilityLabel="Delete this screening" onPress={() => setAsking(true)} hitSlop={12}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Icon name="trash-2" size={16} color={C.ink2} /><T w={500} size={15} color={C.ink2}>Delete</T>
+                </Press>
+              )}>{guided ? "Saved to your history" : "Checked"} on {day(savedAt)}, {time(savedAt)}.{guided && (result.slides?.length ?? 0) > 1 ? " Your history keeps one photo, so look through the rest before you leave." : guided && result.slides?.[0]?.video ? " Your history keeps one still, not the video." : ""}</Message>
+            )}
             {saveError && !savedId && (
               <Message tone="error" action={<Btn label={busy ? "Saving…" : "Save again"} icon="refresh" variant="soft" size="sm" disabled={busy}
                 onPress={() => save(id)} />}>
@@ -38,11 +49,10 @@ export default function ResultStep() {
               </Message>
             )}
             <ResultBody result={result} layout={layout} />
-            {!result.demo && (
+            {!result.demo && (other || canBuild) && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
                 {other && <Btn label="Compare with last time" icon="compare" variant="soft" size="sm" onPress={() => router.push(`/compare?a=${other.id}&b=${savedId}`)} />}
-                {guided && meta?.recon && lastVideo && result.key !== "normal" && <Btn label="Build a 3D view" icon="box" variant="soft" size="sm" onPress={() => router.push("/scan?from=check")} />}
-                {savedId && <Btn label="Delete this screening" icon="trash-2" variant="soft" size="sm" onPress={() => setAsking(true)} />}
+                {canBuild && <Btn label="Build a 3D view" icon="box" variant="soft" size="sm" onPress={() => router.push("/scan?from=check")} />}
               </View>
             )}
             <SafetyLine />

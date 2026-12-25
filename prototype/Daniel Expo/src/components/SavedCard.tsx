@@ -1,6 +1,6 @@
 /* A saved screening in a list, and the pieces it shares with the compare page. */
 import { useEffect, useState } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import { conditionArt } from "../art";
 import { CONDITIONS } from "../data";
 import { Icon } from "../icons";
@@ -8,6 +8,7 @@ import { fromRecord } from "../screening";
 import { useScreenings, type Saved } from "../state/screenings";
 import { C, R, SHADOW } from "../theme";
 import { ringOf } from "./ResultBody";
+import { Enter, PopIn, Press } from "./motion";
 import { Dot, T } from "./ui";
 
 export const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" });
@@ -24,8 +25,8 @@ export function Thumb({ item, size }: { item: Saved; size: number }) {
   }, [item.id, item.has_photo, photo]);
   return (
     <View style={[s.thumb, { width: size, height: size }]}>
-      {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityIgnoresInvertColors />
-        : <Image source={conditionArt[item.condition]} resizeMode="contain" style={{ width: "100%", height: "100%" }} />}
+      <Image source={conditionArt[item.condition]} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
+      {uri && <Enter from={0} style={StyleSheet.absoluteFill}><Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityIgnoresInvertColors /></Enter>}
     </View>
   );
 }
@@ -33,7 +34,7 @@ export function Thumb({ item, size }: { item: Saved; size: number }) {
 export function SavedCard({ item, onPress, selected }: { item: Saved; onPress: () => void; selected?: boolean }) {
   const c = CONDITIONS[item.condition], r = ringOf(fromRecord(item.record, null));
   return (
-    <Pressable onPress={onPress} accessibilityRole={selected === undefined ? "button" : "checkbox"}
+    <Press to={0.98} lift={3} onPress={onPress} accessibilityRole={selected === undefined ? "button" : "checkbox"}
       accessibilityState={selected === undefined ? undefined : { checked: selected }}
       accessibilityLabel={`${c.name}, ${day(item.created_at)}, ${time(item.created_at)}`}
       style={({ pressed }) => [s.card, { boxShadow: selected ? `0 0 0 3px ${C.ink}` : pressed ? SHADOW.insetSm : SHADOW.raiseSm }]}>
@@ -41,11 +42,11 @@ export function SavedCard({ item, onPress, selected }: { item: Saved; onPress: (
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <T size={14} color={C.ink2}>{day(item.created_at)} · {time(item.created_at)}</T>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Dot color={c.color} /><T w={600} size={18} numberOfLines={1} style={{ flexShrink: 1 }}>{c.name}</T></View>
-        <T size={14} color={C.ink2}>{r.title} · {r.pct}%</T>
+        <T size={14} color={C.ink2}>{r.title} · {r.text}</T>
       </View>
       {selected === undefined ? <Icon name="chevron-right" color={C.ink3} />
-        : <View style={[s.tick, selected && { backgroundColor: C.dark, borderColor: C.dark }]}>{selected && <Icon name="check" size={16} color={C.onDark} />}</View>}
-    </Pressable>
+        : <View style={[s.tick, selected && { backgroundColor: C.dark, borderColor: C.dark }]}>{selected && <PopIn><Icon name="check" size={16} color={C.onDark} /></PopIn>}</View>}
+    </Press>
   );
 }
 

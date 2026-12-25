@@ -1,7 +1,8 @@
 /* What people agree to: the version of the terms, the save choice, and the switch rows and links. */
 import { useRouter } from "expo-router";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { C } from "../theme";
+import { Press } from "./motion";
 import { Switch, T } from "./ui";
 
 /* Must match CONSENT_VERSION in accounts.py. Change both when src/app/terms.tsx changes what is
@@ -15,14 +16,14 @@ export const HISTORY_HINT = "Optional. Keeps each result and one photo in your h
 
 export function Toggle({ on, label, hint, onPress, disabled }: { on: boolean; label: string; hint?: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable accessibilityRole="switch" accessibilityState={{ checked: on, disabled: !!disabled }} aria-checked={on} accessibilityLabel={label} accessibilityHint={hint}
+    <Press to={0.98} accessibilityRole="switch" accessibilityState={{ checked: on, disabled: !!disabled }} aria-checked={on} accessibilityLabel={label} accessibilityHint={hint}
       onPress={disabled ? undefined : onPress} style={[{ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 48 }, disabled && { opacity: 0.55 }]}>
       <Switch on={on} />
       <View style={{ flex: 1 }}>
         <T w={500}>{label}</T>
         {hint ? <T size={14} color={C.ink2}>{hint}</T> : null}
       </View>
-    </Pressable>
+    </Press>
   );
 }
 

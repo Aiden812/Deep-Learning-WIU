@@ -1,9 +1,10 @@
 /* Step 2: add photos or videos, and look them over before they are sent. */
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import { errorText } from "../../../api";
 import { Message } from "../../../components/forms";
+import { PopIn, Press } from "../../../components/motion";
 import { BackNext, Page, Steps } from "../../../components/Shell";
 import { Btn, Card, T, isWeb } from "../../../components/ui";
 import { Icon } from "../../../icons";
@@ -54,17 +55,17 @@ export default function AddPhotos() {
                 <T w={500} size={20}>{describe(media)} added</T>
                 <View style={s.grid}>
                   {media.map((m) => (
-                    <View key={m.id} style={{ width: tile, gap: 6 }}>
+                    <PopIn key={m.id} from={0.7} style={{ width: tile, gap: 6 }}>
                       <View style={[s.item, { width: tile, height: tile }]}>
                         {m.thumb ? <Image source={{ uri: m.thumb }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityLabel={m.label} />
                           : <Icon name="video" color={C.onDark2} size={28} />}
                         {m.kind === "video" && <View style={[s.badge, { left: 8, bottom: 8 }]}><Icon name="video" size={16} color="#fff" /></View>}
-                        <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${m.label}`} onPress={() => removeMedia(m.id)} hitSlop={8} style={[s.badge, { top: 8, right: 8 }]}>
+                        <Press to={0.85} accessibilityRole="button" accessibilityLabel={`Remove ${m.label}`} onPress={() => removeMedia(m.id)} hitSlop={8} style={[s.badge, { top: 8, right: 8 }]}>
                           <Icon name="x" size={16} color="#fff" />
-                        </Pressable>
+                        </Press>
                       </View>
                       <T size={14} color={C.ink2}>{m.label}</T>
-                    </View>
+                    </PopIn>
                   ))}
                 </View>
                 <T size={15} color={C.ink2}>Are your teeth bright, sharp and filling the frame? If not, remove it and try again.</T>

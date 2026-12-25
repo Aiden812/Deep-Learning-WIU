@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { C, FONT, R, SHADOW } from '../theme';
 import { pollRecon, startRecon, viewerUrl, type ReconMode, type ReconStatus, type VideoMedia, type ZipMedia } from '../recon';
+import { Enter, Press } from './motion';
 import { ReconSteps } from './ReconSteps';
 
 export type ReconSectionProps = { apiBase: string; video: VideoMedia };
 type Phase = 'choose' | 'upload' | 'work' | 'offline' | 'failed' | 'done';
 export function Action({ label, onPress, primary = false, disabled = false }: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean }) {
-  return <Pressable accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }} onPress={onPress}
+  return <Press accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }} onPress={onPress}
     style={({ pressed }) => [s.action, primary && s.primary, { opacity: disabled ? 0.55 : pressed ? 0.75 : 1 }]}>
     <Text style={[s.actionText, primary && s.onDark]}>{label}</Text>
-  </Pressable>;
+  </Press>;
 }
 
 export function ReconPanel({ apiBase, video, capture, recording = false, bundle = null, viewer }: ReconSectionProps & {
@@ -63,44 +64,45 @@ export function ReconPanel({ apiBase, video, capture, recording = false, bundle 
   const url = src?.startsWith('/recon-assets/') ? `${apiBase}${src}` : viewerUrl(apiBase, job);
   return <View style={s.card}>
     <Text accessibilityRole="header" style={s.title}>3D check</Text>
-    {phase === 'choose' && <>
+    {phase === 'choose' && <Enter style={s.phase}>
       {capture}
       {!recording && <>
         <Text style={s.body}>Choose how to build a 3D view. Your capture is sent to the server only when you build. A 3D preview is not a screening result.</Text>
         <View style={s.choices} accessibilityRole="radiogroup" accessibilityLabel="Reconstruction mode">
-          {(['preview', 'detailed'] as const).map((key) => <Pressable key={key} accessibilityRole="radio" accessibilityState={{ checked: key === mode }}
+          {(['preview', 'detailed'] as const).map((key) => <Press key={key} to={0.98} accessibilityRole="radio" accessibilityState={{ checked: key === mode }}
             style={({ pressed }) => [s.option, key === mode && s.selected, pressed && { opacity: 0.75 }]} onPress={() => setMode(key)}>
             <View style={[s.radio, key === mode && s.activeRadio]}>{key === mode && <View style={s.radioDot} />}</View>
             <View style={{ flex: 1 }}><Text style={s.label}>{key === 'preview' ? 'Preview' : 'Detailed'}</Text>
               <Text style={s.small}>{key === 'preview' ? 'A quick view made of 3D points. No surface or marked findings.' : 'Builds a fuller model and attempts to place findings. Takes longer.'}</Text></View>
-          </Pressable>)}
+          </Press>)}
         </View>
         <Text style={s.small} numberOfLines={2}>Source: {bundle ? 'Recorded 3D scan' : video.name}</Text>
         <Action primary onPress={build} label={mode === 'preview' ? 'Build preview' : 'Build detailed model'} />
       </>}
-    </>}
-    {(phase === 'upload' || phase === 'work') && <>
+    </Enter>}
+    {(phase === 'upload' || phase === 'work') && <Enter style={s.phase}>
       <View style={s.row}><ActivityIndicator size="small" color={C.check} /><Text accessibilityLiveRegion="polite" style={[s.label, {flex: 1}]}>
         {phase === 'upload' ? 'Sending capture to the 3D server…' : !status || status.status === 'queued' ? 'Waiting for the 3D server…' : mode === 'preview' ? 'Building preview…' : 'Building detailed model…'}
       </Text></View>
       {!!status?.stages?.length && <ReconSteps stages={status.stages} overall={status.overall} />}
       {!status?.stages?.length && !!status?.message && <Text style={s.small}>{status.message}</Text>}
-    </>}
-    {(phase === 'failed' || phase === 'offline') && <>
+    </Enter>}
+    {(phase === 'failed' || phase === 'offline') && <Enter style={s.phase}>
       <Text accessibilityRole="alert" style={s.body}>{error}</Text>
       {phase === 'offline' ? <Action label="Reconnect to this build" onPress={() => { if (!lock.current) { lock.current = true; watch(job); } }} />
         : <Action label="Back to build options" onPress={() => setPhase('choose')} />}
-    </>}
-    {phase === 'done' && <>
+    </Enter>}
+    {phase === 'done' && <Enter style={s.phase}>
       <Text style={s.label}>{preview ? 'Point cloud preview' : 'Detailed model'}</Text>
       <Text style={s.body}>{preview ? `${status?.result?.point_count ? status.result.point_count.toLocaleString() + ' points. ' : ''}Gaps are expected. This preview does not mark screening findings.` : 'Drag to rotate and pinch or scroll to zoom. Markers, when available, are approximate.'}</Text>
       {viewer(url, height)}
       {preview && <Action label="Choose a detailed build" onPress={() => { setMode('detailed'); setPhase('choose'); }} />}
-    </>}
+    </Enter>}
   </View>;
 }
 export const s = StyleSheet.create({
   card: { marginTop: 18, padding: 18, gap: 12, borderRadius: R.md, backgroundColor: C.surface, boxShadow: SHADOW.raiseSm, minWidth: 0 },
+  phase: { gap: 12 },
   title: { fontFamily: FONT[600], fontSize: 18, color: C.ink },
   label: { fontFamily: FONT[600], fontSize: 15, color: C.ink },
   body: { fontFamily: FONT[400], fontSize: 15, lineHeight: 21, color: C.ink2, maxWidth: 640 },

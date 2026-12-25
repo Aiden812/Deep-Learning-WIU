@@ -1,14 +1,14 @@
 /* The signed-out front page: what a check looks for, how it goes, what comes after, and its limits.
    Condition wording and pictures come from data.ts and art.ts, so they match the result pages. */
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Image, Pressable, StyleSheet, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Animated, Image, StyleSheet, View } from "react-native";
 import { conditionArt } from "../../art";
 import { PHOTO_NOTICE } from "../../components/Consent";
 import { Message } from "../../components/forms";
-import { Collapse, EASE, Enter, Reveal, Reveals, useGlide, useReducedMotion, useReveals } from "../../components/motion";
+import { Chevron, Collapse, Enter, Press, Reveal, box, useGlide, usePill, type Rect } from "../../components/motion";
 import { HeroArt, Page, SafetyLine } from "../../components/Shell";
-import { Btn, Dot, EASED, T, isWeb, type Layout } from "../../components/ui";
+import { Btn, Dot, T, type Layout } from "../../components/ui";
 import { CLASS_ORDER, CONDITIONS, URGENCY_COLORS, type ConditionKey } from "../../data";
 import { Icon, type IconName } from "../../icons";
 import { useAuth } from "../../state/auth";
@@ -35,25 +35,24 @@ export default function Welcome() {
   const router = useRouter();
   const { expired } = useAuth();
   const { status, meta } = useServer();
-  const { checks, onScroll } = useReveals();
   // Shown unless the server says it can't do them.
   const after: { icon: IconName; title: string; text: string }[] = [
     ...(meta?.features?.cost !== false ? [{ icon: "wallet" as const, title: "What it may cost", text: "An estimate after CHAS subsidies and MediSave, based on your card and age." }] : []),
     { icon: "map-pin", title: "Where to go", text: "CHAS clinics, polyclinics and specialists on a map, starting from your area." },
-    ...(meta?.features?.ask !== false ? [{ icon: "sparkles" as const, title: "Answers from SmileCheck AI", text: "Ask about your result, treatments or costs, and keep the conversation going." }] : []),
+    ...(meta?.features?.ask !== false ? [{ icon: "sparkles" as const, title: "Answers from Smiley", text: "Ask our AI helper about your result, treatments or costs, and keep the conversation going." }] : []),
     { icon: "compare", title: "A history to compare", text: "Save results if you like, then put two side by side to see what changed." },
   ];
   const link = (label: string, href: "/privacy" | "/terms" | "/server") => (
     <T w={500} size={15} accessibilityRole="link" onPress={() => router.push(href)} style={s.link}>{label}</T>
   );
   return (
-    <Page title="Welcome" hideTitle onScroll={onScroll}>
+    <Page title="Welcome" hideTitle ownOpening>
       {(layout) => {
         const { narrow } = layout;
         const h1 = narrow ? 42 : Math.min(76, Math.max(44, layout.width * 0.054));
         const stagger = (i: number) => (narrow ? 0 : i * 110); // side by side, one after another
         return (
-          <Reveals value={checks}>
+          <>
             {expired && <Message>You've been signed out. Please sign in again.</Message>}
             {status === "down" && (
               <Message tone="error" action={<Btn label="Server settings" icon="server" variant="soft" size="sm" onPress={() => router.push("/server")} />}>
@@ -129,7 +128,7 @@ export default function Welcome() {
               </View>
               <T size={14} color={C.ink3}>IT2226 student prototype. A screening aid only.</T>
             </View>
-          </Reveals>
+          </>
         );
       }}
     </Page>
@@ -201,37 +200,14 @@ function Explorer({ layout }: { layout: Layout }) {
   );
 }
 
-type Rect = { x: number; y: number; width: number; height: number };
-const box = (r: Rect) => ({ left: r.x, top: r.y, width: r.width, height: r.height });
-
-/* The dark highlight that slides to the picked tab. It jumps, without sliding, when the tabs themselves move. */
-function usePill(key: ConditionKey) {
-  const [rects, setRects] = useState<Partial<Record<ConditionKey, Rect>>>({});
-  const at = useRef({ left: new Animated.Value(0), top: new Animated.Value(0), width: new Animated.Value(0), height: new Animated.Value(0) }).current;
-  const last = useRef<ConditionKey | null>(null);
-  const still = useReducedMotion();
-  const r = rects[key];
-  useEffect(() => {
-    if (!r) return;
-    const to = box(r), sides = Object.keys(at) as (keyof typeof at)[];
-    const slide = last.current !== null && last.current !== key && !still;
-    last.current = key;
-    if (!slide) return sides.forEach((k) => at[k].setValue(to[k]));
-    const move = Animated.parallel(sides.map((k) => Animated.timing(at[k], { toValue: to[k], duration: 340, easing: EASE, useNativeDriver: false })));
-    move.start();
-    return () => move.stop();
-  }, [key, r?.x, r?.y, r?.width, r?.height]);
-  return { rects, style: at, measure: (k: ConditionKey, rect: Rect) => setRects((all) => ({ ...all, [k]: rect })) };
-}
-
 function Tab({ name, on, wide, onPress, onRect }: { name: string; on: boolean; wide: boolean; onPress: () => void; onRect: (r: Rect) => void }) {
   const t = useGlide(on, { duration: 220 });
   return (
-    <Pressable role="tab" aria-selected={on} accessibilityLabel={name} onPress={onPress} onLayout={(e) => onRect(e.nativeEvent.layout)}
-      style={({ hovered }: any) => [wide ? s.tabWide : s.tab, isWeb && EASED, hovered && !on && { backgroundColor: C.peach }]}>
+    <Press to={0.97} role="tab" aria-selected={on} accessibilityLabel={name} onPress={onPress} onLayout={(e) => onRect(e.nativeEvent.layout)}
+      style={({ hovered }) => [wide ? s.tabWide : s.tab, hovered && !on && { backgroundColor: C.peach }]}>
       <Animated.Text style={{ fontFamily: FONT[500], fontSize: wide ? 24 : 15, lineHeight: wide ? 36 : 23, color: t.interpolate({ inputRange: [0, 1], outputRange: [C.ink, C.onDark] }) }}>{name}</Animated.Text>
       {wide && <Animated.View style={{ opacity: t, transform: [{ translateX: t.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) }] }}><Icon name="chevron-right" size={22} color={C.onDark} /></Animated.View>}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -246,15 +222,6 @@ function Drawing({ name, on }: { name: ConditionKey; on: boolean }) {
   );
 }
 
-function Chevron({ up }: { up: boolean }) {
-  const t = useGlide(up, { duration: 320, driver: true });
-  return (
-    <Animated.View style={{ transform: [{ rotate: t.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] }) }] }}>
-      <Icon name="chevron-down" size={22} color={C.ink2} />
-    </Animated.View>
-  );
-}
-
 function Questions() {
   const [open, setOpen] = useState<number | null>(0);
   return (
@@ -263,10 +230,10 @@ function Questions() {
         const on = open === i;
         return (
           <View key={x.q} style={i > 0 && s.rule}>
-            <Pressable role="button" aria-expanded={on} onPress={() => setOpen(on ? null : i)} style={s.question}>
+            <Press to={0.98} role="button" aria-expanded={on} onPress={() => setOpen(on ? null : i)} style={s.question}>
               <T w={500} size={19} style={{ flex: 1 }}>{x.q}</T>
               <Chevron up={on} />
-            </Pressable>
+            </Press>
             <Collapse open={on}><T color={C.ink2} style={{ paddingBottom: 22, paddingRight: 36, maxWidth: 640 }}>{x.a}</T></Collapse>
           </View>
         );

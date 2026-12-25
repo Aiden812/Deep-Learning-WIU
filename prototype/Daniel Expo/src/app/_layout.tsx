@@ -8,6 +8,8 @@ import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { FAVICON } from "../art";
+import { ChatProvider } from "../components/ChatPanel";
+import { STACK } from "../components/Shell";
 import { isWeb } from "../components/ui";
 import { AuthProvider, useAuth } from "../state/auth";
 import { ServerProvider } from "../state/server";
@@ -58,5 +60,6 @@ function Pages() {
   // Wait for the saved session, so a signed-in visitor isn't sent to the welcome page first. Which pages
   // need an account is decided in (app)/_layout and (auth)/_layout.
   if (!useAuth().ready) return <Splash />;
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg } }} />;
+  // Out here so that Smiley also covers the pages anyone can open, such as the terms, once signed in.
+  return <ChatProvider><Stack screenOptions={{ ...STACK, animation: "fade" }} /></ChatProvider>;
 }

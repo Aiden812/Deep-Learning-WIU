@@ -1,9 +1,10 @@
 /* The frame of the sign-in, sign-up and reset pages: one form, one button, and a link elsewhere. */
 import { useRouter } from "expo-router";
 import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { ApiError, errorText } from "../api";
 import { Message } from "./forms";
+import { Press } from "./motion";
 import { Page } from "./Shell";
 import { Btn, Card, T } from "./ui";
 import { C } from "../theme";
@@ -13,9 +14,9 @@ export const MIN_PASSWORD = 8;
 /* A quiet text link, for the ways out of a form that shouldn't compete with its button. */
 export function AuthLink({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="link" onPress={onPress} style={s.link}>
+    <Press accessibilityRole="link" onPress={onPress} style={s.link}>
       {({ pressed, hovered }: any) => <T w={500} size={15} color={pressed || hovered ? C.ink2 : C.ink} style={{ textDecorationLine: "underline" }}>{label}</T>}
-    </Pressable>
+    </Press>
   );
 }
 

@@ -1,16 +1,15 @@
 /* Building blocks matching prototype/Daniel/css/styles.css (.card, .btn, .chip, .switch, ...). */
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import {
-  AccessibilityInfo, Animated, Easing, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions,
+  AccessibilityInfo, Animated, Easing, Linking, Platform, StyleSheet, Text, View, useWindowDimensions,
   type StyleProp, type TextProps, type TextStyle, type ViewStyle,
 } from "react-native";
 import { SvgXml } from "react-native-svg";
 import { Icon, type IconName } from "../icons";
 import { BP, C, FONT, R, SHADOW, type Weight } from "../theme";
+import { Press } from "./motion";
 
 export const isWeb = Platform.OS === "web";
-/* Web only: hover and press ease instead of snapping. */
-export const EASED = { transitionProperty: "background-color, box-shadow, transform", transitionDuration: "180ms" } as object;
 
 /* ---------- Layout breakpoints ---------- */
 export type Layout = { width: number; wide: boolean; narrow: boolean };
@@ -51,15 +50,15 @@ export function Btn({ label, icon, onPress, variant = "dark", size = "md", block
   const pad = size === "sm" ? [10, 16, 15] : size === "lg" ? [18, 26, 18] : [14, 22, 16];
   const press = href ? () => open(href) : onPress;
   return (
-    <Pressable
+    <Press
+      to={disabled ? 1 : block ? 0.97 : 0.94}
       accessibilityRole={href ? "link" : "button"}
       accessibilityState={{ disabled: !!disabled }}
       onPress={disabled ? undefined : press}
-      style={({ pressed, hovered }: any) => [
-        s.btn, isWeb && EASED, { paddingVertical: pad[0], paddingHorizontal: pad[1], backgroundColor: v.bg },
+      style={({ pressed, hovered }) => [
+        s.btn, { paddingVertical: pad[0], paddingHorizontal: pad[1], backgroundColor: v.bg },
         v.shadow && { boxShadow: pressed ? SHADOW.insetSm : v.shadow },
         hovered && !disabled && v.hover && { backgroundColor: v.hover },
-        pressed && !disabled && { transform: [{ scale: 0.98 }] },
         disabled && variant !== "dark" && { opacity: 0.55 },
         block && { alignSelf: "stretch" },
         style,
@@ -67,7 +66,7 @@ export function Btn({ label, icon, onPress, variant = "dark", size = "md", block
     >
       {icon && <Icon name={icon} size={pad[2] + 2} color={v.fg} />}
       <T w={500} size={pad[2]} color={v.fg} numberOfLines={1}>{label}</T>
-    </Pressable>
+    </Press>
   );
 }
 const VARIANTS: Record<BtnVariant, { bg: string; fg: string; hover?: string; shadow?: string }> = {
@@ -82,7 +81,7 @@ export function Chip({ label, icon, active, onPress, dark, small }: {
   label: string; icon?: IconName; active?: boolean; onPress?: () => void; dark?: boolean; small?: boolean;
 }) {
   return (
-    <Pressable
+    <Press
       accessibilityRole="button"
       accessibilityState={{ selected: !!active }}
       onPress={onPress}
@@ -93,7 +92,7 @@ export function Chip({ label, icon, active, onPress, dark, small }: {
     >
       {icon && <Icon name={icon} size={16} color={dark && active ? C.onDark : C.ink} />}
       <T w={500} size={small ? 14 : 15} color={dark && active ? C.onDark : C.ink} numberOfLines={1}>{label}</T>
-    </Pressable>
+    </Press>
   );
 }
 

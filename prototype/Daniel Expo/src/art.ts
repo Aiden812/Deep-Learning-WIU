@@ -15,6 +15,9 @@ export const conditionArt: Record<ConditionKey, ImageSourcePropType> = {
 /* The topbar's tooth mark. */
 export const BRAND_TOOTH = `<svg viewBox="0 0 100 110" xmlns="http://www.w3.org/2000/svg"><path fill="#f6f0ea" d="M20 22C18 8 34 2 50 9c16-7 32-1 30 13-2 22-4 34-8 44-3 18-5 36-12 38-7 1-6-22-10-26-4 4-3 27-10 26-7-2-9-20-12-38-4-10-6-22-8-44Z"/></svg>`;
 
+/* Smiley without its eyes, which SmileyFace draws so they can blink. */
+export const SMILEY_TOOTH = `<svg viewBox="12 2 76 104" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><path fill="#ffffff" d="M20 22C18 8 34 2 50 9c16-7 32-1 30 13-2 22-4 34-8 44-3 18-5 36-12 38-7 1-6-22-10-26-4 4-3 27-10 26-7-2-9-20-12-38-4-10-6-22-8-44Z"/><circle cx="30" cy="47" r="5" fill="#f3b7a0"/><circle cx="70" cy="47" r="5" fill="#f3b7a0"/><path d="M38 46Q50 62 62 46" fill="none" stroke="#171513" stroke-width="4.5" stroke-linecap="round"/></svg>`;
+
 /* Favicon for the web build (same as the web prototype's). */
 export const FAVICON = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 110%27%3E%3Crect width=%27100%27 height=%27110%27 rx=%2724%27 fill=%27%23121110%27/%3E%3Cpath d=%27M28 30C27 20 38 16 50 21c12-5 23-1 22 9-1 16-3 24-6 31-2 13-4 26-9 27-5 1-4-16-7-19-3 3-2 20-7 19-5-1-7-14-9-27-3-7-5-15-6-31Z%27 fill=%27%23f6f0ea%27/%3E%3C/svg%3E";
 

@@ -5,7 +5,7 @@ The [SmileCheck SG web prototype](../Daniel/README.md) rebuilt as one Expo app. 
 - **on the web**, served by `server.py` at http://127.0.0.1:8713/ (or `npx expo start --web` while developing), and
 - **on a phone in Expo Go**, connected to the same screening server over Wi-Fi.
 
-Screening works the same way as in the web prototype. `server.py` imports `prototype/Daniel/server.py`, which imports Daniel's demo `app.py`, so both front ends run the same models, thresholds, video handling and result combining: mouth gate, then the issue gate, then the YOLO detector, on every photo and every video frame. The sample results opened with `?demo=` (see below) are simulated, and never saved.
+Screening works the same way as in the web prototype. `server.py` imports `prototype/Daniel/server.py`, so both front ends run the same models, thresholds, video handling and result combining: mouth gate, then the YOLO detector, on every photo and every video frame. The sample results opened with `?demo=` (see below) are simulated, and never saved.
 
 People sign in, are guided through a check one page at a time, and keep a history they can reopen and compare.
 
@@ -13,14 +13,14 @@ People sign in, are guided through a check one page at a time, and keep a histor
 | --- | --- |
 | Welcome, Create account, Sign in, Reset password | Email and password. A recovery code, shown once, resets a forgotten password (no email is sent). |
 | 1 Get ready | Photo tips |
-| 2 Add photos | Upload, camera, or (web) paste and drop |
+| 2 Add photos | Upload, camera, or (web) paste and drop. The result page (step 4) then lets you look through all of them and scrub videos, until you leave or reload the app |
 | 3 Checking | Progress, or what to do about a photo that can't be read |
 | 4 Your result | The finding, saved to history if the user chose that |
 | 5 What it means | The condition and how urgent it is |
 | 6 What it may cost | An estimate after CHAS and MediSave, from `cost/` |
 | 7 Get it checked | Clinics and home care |
 | History, Compare | Saved results; two of them side by side |
-| Ask a question | Answers with sources, from `genai/rag/` |
+| Smiley (AI chat, on every signed-in page) | Answers with sources, from `genai/rag/` |
 | 3D view | Guided recording and 3D builds, when the server runs with `RECON=1` |
 | Account | Permissions (saving results, photo checks), terms, profile, password, recovery code, data download, deletion, server address |
 
@@ -61,7 +61,7 @@ python server.py                # or double-click run.bat, which does everything
 
 Then open http://127.0.0.1:8713/. Other devices on your Wi-Fi can open the network address the server prints, such as `http://192.168.1.5:8713`.
 
-The web URL options from the original page still work: `?demo=calculus` (also `caries`, `discolouration`, `ulcer`, `hypodontia`, `normal`, `check`) opens a sample result once you're signed in, and `?classifier=off` or `?classifier=on` overrides the server's issue-classifier setting.
+The web URL options from the original page still work: `?demo=calculus` (also `caries`, `discolouration`, `ulcer`, `hypodontia`, `normal`, `check`) opens a sample result once you're signed in.
 
 ### On a phone (Expo Go)
 
@@ -70,7 +70,7 @@ The web URL options from the original page still work: `?demo=calculus` (also `c
 3. In another terminal, start the dev server: `cd "prototype/Daniel Expo"` then `npx expo start`.
 4. Scan the QR code: on Android, from Expo Go; on iPhone, with the Camera app. The phone and the computer must be on the same Wi-Fi.
 
-The app finds the screening server by itself. It takes the computer's address from the Expo dev server and uses port 8713 on it. The **Server** page (linked from the welcome page and Account) shows whether it is connected. If it says *Not reachable*, type the address `server.py` printed (for example `192.168.1.5:8713`) and tap **Connect**. The same page switches the issue classifier on or off for a phone, like `?classifier=` does on the web.
+The app finds the screening server by itself. It takes the computer's address from the Expo dev server and uses port 8713 on it. The **Server** page (linked from the welcome page and Account) shows whether it is connected. If it says *Not reachable*, type the address `server.py` printed (for example `192.168.1.5:8713`) and tap **Connect**.
 
 `npx expo start --web` also works while you develop. That page runs on port 8081 and calls the screening server on port 8713 of the same host.
 
@@ -120,7 +120,7 @@ Accounts and history live on the server, in `prototype/Daniel Expo/userdata/` (i
 - Passwords and recovery codes are stored only as salted scrypt hashes, and sign-in tokens only as hashes. Repeated failed sign-ins are slowed down.
 - Photos and results are **not encrypted on disk**, and the server speaks plain HTTP, so passwords and photos can be read by others on an untrusted network. Use it on a network you trust, or put it behind HTTPS.
 - 3D recordings and models are kept separately by `recon3d`, and aren't removed when someone deletes their history or account.
-- **Ask AI** opens a right-side chat panel. On a result page it includes that screening label. Add `SMILECHECK_AI_KEY=your-key` to the repository root `.env` (beside `.env.example`, not in the Expo folder), then restart the Python server. This selects `qwen3.8-flash-next-uncensored-radiance` with medium reasoning effort at `http://192.168.1.148:8080/v1/chat/completions`. Use only on a trusted LAN: HTTP is unencrypted. With this key, every nonempty message goes to Qwen after identifier redaction. The system prompt guides dental scope, citations and emergency advice; replies are not independently screened and can be wrong or delayed. Without this key the existing `LLM_PROVIDER` configuration applies. Missing or unusable AI replies fall back to labelled reference excerpts where available.
+- **Smiley**, the AI chat, opens in a right-side panel from the button at the bottom right of every signed-in page. On a result page it includes that screening label. Add `SMILECHECK_AI_KEY=your-key` to the repository root `.env` (beside `.env.example`, not in the Expo folder), then restart the Python server. This selects `qwen3.8-flash-next-uncensored-radiance` with medium reasoning effort at `http://192.168.1.148:8080/v1/chat/completions`. Use only on a trusted LAN: HTTP is unencrypted. With this key, every nonempty message goes to Qwen after identifier redaction. The system prompt guides dental scope, citations and emergency advice; replies are not independently screened and can be wrong or delayed. Without this key the existing `LLM_PROVIDER` configuration applies. Missing or unusable AI replies fall back to labelled reference excerpts where available.
 - The server checks the question and up to four previous exchanges for personal identifiers before sending them with the condition label and retrieved references. No photos are sent to chat. Clearing, switching screening contexts, signing out or reloading discards the in-memory conversation.
 
 ## Network access
@@ -131,7 +131,7 @@ Accounts and history live on the server, in `prototype/Daniel Expo/userdata/` (i
 - To keep it on this computer only, set `PROTO_HOST=127.0.0.1` (PowerShell: `$env:PROTO_HOST = "127.0.0.1"`). Expo Go can't connect then, but the web app still works.
 - Browser calls are only accepted from `localhost` and private LAN addresses (`10.x`, `172.16–31.x`, `192.168.x`). Expo Go sends no `Origin` header, so this check doesn't apply to it.
 
-Every setting from the web prototype also works here: `PROTO_CLASSIFIER`, `PROTO_PORT`, `VIDEO_MAX_FRAMES`, `VIDEO_FLAG_FRACTION`, `VIDEO_MAX_MB`, `DEMO_WEIGHTS`, `DEMO_MOUTH_GATE` and `DEMO_DETECTOR`. If you change `PROTO_PORT`, the app's automatic address won't match, so type the new address on the **Server** page or set `EXPO_PUBLIC_API_URL`.
+Every setting from the web prototype also works here: `PROTO_PORT`, `VIDEO_MAX_FRAMES`, `VIDEO_FLAG_FRACTION`, `VIDEO_MAX_MB`, `DEMO_MOUTH_GATE` and `DEMO_DETECTOR`. If you change `PROTO_PORT`, the app's automatic address won't match, so type the new address on the **Server** page or set `EXPO_PUBLIC_API_URL`.
 
 ## Differences from the web prototype
 

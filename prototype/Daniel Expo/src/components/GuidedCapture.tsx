@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, AppState, Modal, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Press } from './motion';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { DeviceMotion } from 'expo-sensors';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -480,7 +481,7 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
             <Text style={styles.title}>Guided recording</Text>
             <Text style={styles.subtitle}>Regular video · no depth sensor</Text>
           </View>
-          <Pressable
+          <Press
             onPress={cancel}
             disabled={phase === 'stopping'}
             hitSlop={12}
@@ -489,7 +490,7 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
             accessibilityLabel="Close guided recording"
           >
             <Text style={styles.closeText}>Close</Text>
-          </Pressable>
+          </Press>
         </View>
 
         {cameraActive && (
@@ -606,7 +607,7 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
                   const isMarked = checked[v.id] === true;
                   const isCurrent = phase === 'recording' && i === angle;
                   return (
-                    <Pressable
+                    <Press
                       key={v.id}
                       onPress={() => selectAngle(i)}
                       onLongPress={i === angle ? markAngle : undefined}
@@ -626,7 +627,7 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
                         {isMarked ? '✓ ' : ''}
                         {v.label}
                       </Text>
-                    </Pressable>
+                    </Press>
                   );
                 })}
               </View>
@@ -647,7 +648,7 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
                 </Text>
               )}
               {phase === 'recording' && (
-                <Pressable
+                <Press
                   onPress={markAngle}
                   disabled={!canMark}
                   style={({ pressed }) => [
@@ -658,7 +659,7 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
                   accessibilityRole="button"
                 >
                   <Text style={styles.secondaryText}>Mark {CAPTURE_VIEWS[angle]!.label} angle</Text>
-                </Pressable>
+                </Press>
               )}
             </>
           )}
@@ -692,30 +693,30 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
 
         <View style={styles.actions}>
           {phase === 'intro' && (
-            <Pressable
+            <Press
               onPress={() => void enableCamera()}
               style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
               accessibilityRole="button"
             >
               <Text style={styles.primaryText}>Enable camera</Text>
-            </Pressable>
+            </Press>
           )}
           {phase === 'requesting' && (
-            <Pressable style={[styles.primaryBtn, styles.dimmed]}>
+            <Press style={[styles.primaryBtn, styles.dimmed]}>
               <Text style={styles.primaryText}>Waiting for camera permission…</Text>
-            </Pressable>
+            </Press>
           )}
           {(phase === 'intro' || phase === 'error') && (
-            <Pressable
+            <Press
               onPress={cancel}
               style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
               accessibilityRole="button"
             >
               <Text style={styles.secondaryText}>Back to upload</Text>
-            </Pressable>
+            </Press>
           )}
           {phase === 'ready' && (
-            <Pressable
+            <Press
               onPress={start}
               disabled={!cameraReady}
               style={({ pressed }) => [
@@ -726,10 +727,10 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
               accessibilityRole="button"
             >
               <Text style={styles.primaryText}>Start recording</Text>
-            </Pressable>
+            </Press>
           )}
           {phase === 'recording' && (
-            <Pressable
+            <Press
               onPress={() => finish(false)}
               disabled={seconds < MIN_CAPTURE_SECONDS}
               style={({ pressed }) => [
@@ -744,29 +745,29 @@ export default function GuidedCapture({ onComplete, onCancel }: GuidedCapturePro
                   ? `Finish recording (${secondsLeftToMin}s)`
                   : 'Finish recording'}
               </Text>
-            </Pressable>
+            </Press>
           )}
           {phase === 'stopping' && (
-            <Pressable style={[styles.primaryBtn, styles.dimmed]}>
+            <Press style={[styles.primaryBtn, styles.dimmed]}>
               <Text style={styles.primaryText}>Finishing recording…</Text>
-            </Pressable>
+            </Press>
           )}
           {phase === 'review' && (
             <>
-              <Pressable
+              <Press
                 onPress={useRecording}
                 style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
                 accessibilityRole="button"
               >
                 <Text style={styles.primaryText}>Use recording</Text>
-              </Pressable>
-              <Pressable
+              </Press>
+              <Press
                 onPress={retake}
                 style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
                 accessibilityRole="button"
               >
                 <Text style={styles.secondaryText}>Record again</Text>
-              </Pressable>
+              </Press>
             </>
           )}
         </View>

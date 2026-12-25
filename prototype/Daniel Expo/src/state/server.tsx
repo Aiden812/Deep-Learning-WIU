@@ -5,11 +5,9 @@ import { isWeb } from "../components/ui";
 import { load, store } from "./storage";
 
 export type ServerStatus = "checking" | "ok" | "down";
-export type ClassifierChoice = null | "on" | "off";
-export type Meta = { recon?: any; task?: string; metrics?: any; features?: { cost: boolean; ask: boolean } };
+export type Meta = { recon?: any; features?: { cost: boolean; ask: boolean } };
 
-// Read once, before the router rewrites the address. ?demo=calculus opens a sample after sign-in;
-// ?classifier=on|off overrides the server's issue-classifier setting.
+// Read once, before the router rewrites the address. ?demo=calculus opens a sample after sign-in.
 const query = isWeb && typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
 let demoParam = query?.get("demo") ?? null;
 export const takeDemoParam = () => { const d = demoParam; demoParam = null; return d; };
@@ -19,8 +17,6 @@ type Server = {
   base: string;
   status: ServerStatus;
   meta: Meta | null;
-  classifier: ClassifierChoice;
-  setClassifier: (c: ClassifierChoice) => void;
   connect: (input: string) => string;
   recheck: () => void;
 };
@@ -35,10 +31,6 @@ export function ServerProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<ServerStatus>("checking");
   const [meta, setMeta] = useState<Meta | null>(null);
   const [tries, setTries] = useState(0);
-  const [classifier, setClassifier] = useState<ClassifierChoice>(() => {
-    const p = query?.get("classifier");
-    return p === "on" || p === "off" ? p : null;
-  });
 
   useEffect(() => {
     load(KEY).then((saved) => {
@@ -81,7 +73,7 @@ export function ServerProvider({ children }: { children: ReactNode }) {
   }, []);
   const recheck = useCallback(() => setTries((n) => n + 1), []);
 
-  const value = useMemo(() => ({ ready, base, status, meta, classifier, setClassifier, connect, recheck }),
-    [ready, base, status, meta, classifier, connect, recheck]);
+  const value = useMemo(() => ({ ready, base, status, meta, connect, recheck }),
+    [ready, base, status, meta, connect, recheck]);
   return <Ctx value={value}>{children}</Ctx>;
 }

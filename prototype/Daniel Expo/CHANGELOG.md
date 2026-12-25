@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Result page: you can now look through every photo and video you added, with arrows, thumbnails or a swipe. Each shows its own finding and outlines, and skipped ones say why.
+- Result page: videos can be played and scrubbed. The outlines follow the video, coloured parts of the bar show where something stood out, and it opens on the clearest sign. The picture keeps up while you drag. Only for the current visit: history still keeps one photo.
+- Video outlines use each frame's real timestamp, so they stay in step on phone videos with a varying frame rate.
+- Screening now uses the YOLO detector alone. The issue classifier is gone, along with its switch on the Server page, `?classifier=` and `PROTO_CLASSIFIER`. A photo is flagged when YOLO scores any condition at 15% or more.
+- More details now shows YOLO's real score for all five conditions, on healthy results too. Conditions under 15% used to show as 0%.
+- When the detector isn't confident, the result now says "This looks most like a mouth ulcer, but we're not certain. A dentist can confirm." instead of "We're not sure what this is".
+- The AI chat is now called Smiley, with its own smiling tooth. A button at the bottom right of every page opens it once you're signed in, including Terms, Your data and Server. It replaces "Ask AI" in the header, and on a result page it opens with that result.
+- Motion across the whole app. Pages slide in from the side they sit on: later tabs and steps from the right, earlier ones and going back from the left, with each part following the one above. The highlight glides between tabs, step bars fill and turn green, buttons and cards give when pressed and spring back, pop-ups grow into place, and the AI chat slides in from the right with typing dots. All of it is off when the device asks for reduced motion, which the result bars and the scanning line now respect too.
+- On wide screens the header tabs are now one bar with a dark highlight, matching the phone tab bar.
+- Result page: the verdict is now in plain words. The percentages, the bars and the video frame counts moved into a closed "More details" section, and the outlines on the photo are labelled with the condition only, in a tag that fits its text.
+- Result page: "Delete this screening" is now a small Delete link beside the date it was saved, instead of a button at the bottom.
 - Removed "See a sample result" from Home. `?demo=calculus` and the others still open a sample.
 - Scroll bars on the web now match the app: a slim rounded thumb in the theme's warm brown.
 - Redrew all seven condition pictures as proper 3D renders: real rows of teeth with cusps and gum lines, a carved cavity, crusted tartar, graded stains, an ulcer, a healed gap, and a working magnifying glass. Their source is in `tools/condition_art/`.

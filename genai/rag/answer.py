@@ -188,7 +188,7 @@ def ask(question: str, condition: str | None = None, *, history=(), offline: boo
         topic = {"tooth_discoloration": "tooth staining"}.get(condition, CONDITION_LABELS.get(condition))
         invite = (f"Would you like to talk about {topic} or what to ask your dentist?" if topic
                   else "What would you like to know about your teeth, treatment or costs?")
-        return {**out, "answer": "You're welcome!" if q.lower().startswith("thank") else "Hi! I'm SmileCheck AI. " + invite}
+        return {**out, "answer": "You're welcome!" if q.lower().startswith("thank") else "Hi! I'm Smiley. " + invite}
     out["show_cost"] = bool(COST_Q.search(q))
     out["show_clinics"] = bool(CLINIC_Q.search(q))
     query, follow_up = q, bool(condition and len(expand(q)) < 4)

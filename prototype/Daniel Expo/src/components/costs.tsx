@@ -6,6 +6,7 @@ import { Icon } from "../icons";
 import type { Prefs } from "../state/auth";
 import { C, R } from "../theme";
 import { Choice, Loading, Message } from "./forms";
+import { Enter } from "./motion";
 import { Btn, Card, CardTitle, T, open, type Layout } from "./ui";
 
 export function CostQuestions({ prefs, onChange }: { prefs: Prefs; onChange: (p: Prefs) => void }) {
@@ -14,8 +15,8 @@ export function CostQuestions({ prefs, onChange }: { prefs: Prefs; onChange: (p:
       <Choice label="Are you a Singapore Citizen?" value={prefs.residency} onChange={(residency) => onChange({ residency })}
         options={[["citizen", "Citizen"], ["pr", "Permanent Resident"], ["foreigner", "Pass holder or visitor"]]} />
       {prefs.residency === "citizen" && (
-        <Choice label="Which card do you have?" hint="It lowers the price at CHAS dental clinics." value={prefs.tier} onChange={(tier) => onChange({ tier })}
-          options={[["blue", "CHAS Blue"], ["orange", "CHAS Orange"], ["green", "CHAS Green"], ["merdeka", "Merdeka"], ["pioneer", "Pioneer"], ["none", "No card"], ["unknown", "Not sure"]]} />
+        <Enter><Choice label="Which card do you have?" hint="It lowers the price at CHAS dental clinics." value={prefs.tier} onChange={(tier) => onChange({ tier })}
+          options={[["blue", "CHAS Blue"], ["orange", "CHAS Orange"], ["green", "CHAS Green"], ["merdeka", "Merdeka"], ["pioneer", "Pioneer"], ["none", "No card"], ["unknown", "Not sure"]]} /></Enter>
       )}
       <Choice label="How old are you?" hint="From 60, MediSave can help with some treatments." value={prefs.age} onChange={(age) => onChange({ age })}
         options={[["under60", "Under 60"], ["60plus", "60 or older"]]} />
@@ -72,12 +73,12 @@ export function CostEstimate({ condition, prefs, layout }: { condition: string; 
   if (!est) return <Loading label="Working it out…" />;
   const { likely, later } = est;
   return (
-    <View style={{ gap: layout.narrow ? 20 : 28 }}>
+    <Enter style={{ gap: layout.narrow ? 20 : 28 }}>
       <Card narrow={layout.narrow} style={{ gap: 14 }}>
         <T color={C.ink2}>{est.routine_visit ? "We couldn't tell which condition it is, so this is for a routine check-up and cleaning. You may pay" : likely.lines.length ? "For the visit you'd likely need, you may pay" : "For now, you may pay"}</T>
-        <T w={500} size={layout.narrow ? 34 : 46} accessibilityLiveRegion="polite" style={{ letterSpacing: -1, lineHeight: layout.narrow ? 40 : 52 }}>
+        <Enter key={`${likely.total.pay_min}-${likely.total.pay_max}`} from={14}><T w={500} size={layout.narrow ? 34 : 46} accessibilityLiveRegion="polite" style={{ letterSpacing: -1, lineHeight: layout.narrow ? 40 : 52 }}>
           {likely.lines.length ? range(likely.total.pay_min, likely.total.pay_max) : "Nothing"}
-        </T>
+        </T></Enter>
         <T size={15} color={C.ink2}>An estimate, not a quote. Ask the clinic for its price first.</T>
         <Lines group={likely} />
       </Card>
@@ -98,7 +99,7 @@ export function CostEstimate({ condition, prefs, layout }: { condition: string; 
           <T key={k} size={14} color={C.ink2} accessibilityRole="link" onPress={() => open(x.url)} style={{ textDecorationLine: "underline" }}>{x.title}. Checked {x.checked}.</T>
         ))}
       </View>
-    </View>
+    </Enter>
   );
 }
 
